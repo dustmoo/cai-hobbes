@@ -1022,10 +1022,15 @@ pub fn ChatWindow(
                                 fetch_fresh_mcp_context(target_id.clone(), settings_read.clone())
                                     .await;
 
+                            // The tab the person is working in, for the
+                            // Hobbes session; its title's company is carried
+                            // here, once per turn (current_tab::turn_line).
+                            let current_tab_line = crate::current_tab::turn_line(session_state, &settings_read, planner_state, &target_id);
                             let (prompt_data, pages, history_anchor, ledger_entries) = {
                                 let state = session_state.read();
                                 if let Some(session) = state.sessions.get(&target_id) {
                                     let builder = PromptBuilder::new(session, &settings_read)
+                                        .with_current_tab(current_tab_line)
                                         .with_agent_time_tools(crate::components::builtin_tools::agent_time_tool_visible(&planner_state.peek(), &target_id))
                                         .with_heartbeat_events(heartbeat_briefing_events(&target_id, session.turn_origin.is_unattended()))
                                         .with_planner_today(
@@ -1206,9 +1211,14 @@ pub fn ChatWindow(
                         // (with its attachments), so linearisation already
                         // includes it. Passing it again would send it twice.
                         let user_prompt = String::new();
+                        // The tab the person is working in, for the Hobbes
+                        // session; its title's company is carried here, once
+                        // per turn (current_tab::turn_line).
+                        let current_tab_line = crate::current_tab::turn_line(session_state, &settings_read, planner_state, &target_id);
                         let state = session_state.read();
                         if let Some(session) = state.sessions.get(&target_id) {
                             let builder = PromptBuilder::new(session, &settings_read)
+                                .with_current_tab(current_tab_line)
                                 .with_agent_time_tools(crate::components::builtin_tools::agent_time_tool_visible(&planner_state.peek(), &target_id))
                                 .with_heartbeat_events(heartbeat_briefing_events(&target_id, session.turn_origin.is_unattended()))
                                 .with_planner_today(crate::todo::handlers::planner_today_context(
@@ -1336,7 +1346,16 @@ pub fn ChatWindow(
                 let (prompt_data, pages, history_anchor, ledger_entries) = {
                     let state = session_state.read();
                     if let Some(session) = state.sessions.get(&target_id) {
+                        // Mid-turn rounds write no ledger entries; the line is
+                        // passed for a faithful build, and carries nothing.
+                        let current_tab_line = crate::current_tab::context_line(
+                            &target_id,
+                            &state,
+                            &settings,
+                            &planner_state.peek().projects,
+                        );
                         let builder = PromptBuilder::new(session, &settings)
+                            .with_current_tab(current_tab_line)
                             .with_agent_time_tools(crate::components::builtin_tools::agent_time_tool_visible(&planner_state.peek(), &target_id))
                             .with_heartbeat_events(heartbeat_briefing_events(&target_id, session.turn_origin.is_unattended()))
                             .with_planner_today(crate::todo::handlers::planner_today_context(

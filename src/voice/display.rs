@@ -23,14 +23,18 @@ pub fn display_text(text: &str) -> &str {
 }
 
 /// After the person edits the displayed text of `original`, the text to
-/// store: a voice request keeps its frame around the edited request.
+/// store: a voice request keeps its frame — as stored, including the tab
+/// it was spoken in (`brain::tab_stamp`) — around the edited request.
 pub fn restore_frame(original: &str, edited: String) -> String {
     if !crate::voice::brain::is_voice_request(original) {
         return edited;
     }
     let request = edited.trim();
-    let request = request.strip_prefix(HEARD_PREFIX.trim_end()).unwrap_or(request);
-    crate::voice::brain::framed_request(request)
+    let request = request.strip_prefix(HEARD_PREFIX.trim_end()).unwrap_or(request).trim();
+    match original.find(FRAME_MARKER) {
+        Some(i) => format!("{HEARD_PREFIX}{request}\n\n{}", &original[i..]),
+        None => crate::voice::brain::framed_request(request),
+    }
 }
 
 /// How the prompt presents one session message that may be a spoken line.
@@ -141,6 +145,12 @@ mod tests {
         let out = restore_frame(&framed, "🎙 b".to_string());
         assert_eq!(out, crate::voice::brain::framed_request("b"));
         assert_eq!(restore_frame("hi", "yo".into()), "yo");
+        // The tab the request was spoken in survives an edit, hidden.
+        let tab = crate::current_tab::VoiceTab { id: "t1".into(), title: Some("🧾 Invoices".into()) };
+        let stamped = crate::voice::brain::framed_request_in("a", Some(&tab));
+        assert_eq!(display_text(&stamped), "🎙 a");
+        let out = restore_frame(&stamped, "🎙 b".to_string());
+        assert_eq!(out, crate::voice::brain::framed_request_in("b", Some(&tab)));
     }
 
     #[test]

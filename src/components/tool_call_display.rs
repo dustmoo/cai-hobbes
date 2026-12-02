@@ -546,8 +546,14 @@ pub fn PermissionPrompt(props: PermissionPromptProps) -> Element {
     // row, looked up off the UI thread (P-017).
     let mut tab_target = use_signal(|| None::<String>);
     use_hook({
+        // The tab pinned at mint ("current" → the tab the person was in),
+        // else the id the model gave.
         let target = tab_read
-            .then(|| parsed_args.as_ref().and_then(|a| a.get("session_id")).and_then(|v| v.as_str()).map(str::to_string))
+            .then(|| {
+                tool_call.target_session_id.clone().or_else(|| {
+                    parsed_args.as_ref().and_then(|a| a.get("session_id")).and_then(|v| v.as_str()).map(str::to_string)
+                })
+            })
             .flatten();
         move || {
             if let Some(id) = target {

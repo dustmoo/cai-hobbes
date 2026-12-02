@@ -140,6 +140,60 @@ fn HobbesTabCard(ctx: SettingsCtx) -> Element {
                         }
                     }
                 }
+                // Saved the moment it is flipped, like Read other tabs: the
+                // next prompt and the next turn's accounting read it live.
+                div {
+                    class: "flex items-center justify-between mt-4",
+                    div {
+                        label { class: "text-sm font-medium text-fg-muted", "Tell Hobbes which tab I'm working in, by title" }
+                        p { class: "text-xs text-fg-muted",
+                            "A tab's title counts as that tab's company data. On: Hobbes is treated as having seen that company's data, so it may ask you before sending content to another company's tools. Off: Hobbes only knows you are in another tab, not which one by name."
+                        }
+                    }
+                    input {
+                        r#type: "checkbox",
+                        class: "toggle-checkbox text-primary-600 focus:ring-primary-500 rounded border-faint bg-input",
+                        checked: "{s.hobbes_current_tab_title}",
+                        onchange: move |e| {
+                            let on = e.value() == "true";
+                            local_settings.write().hobbes_current_tab_title = on;
+                            // Only this field is saved (`shared::patch_draft`
+                            // keeps the draft's other unsaved edits).
+                            global_settings.write().hobbes_current_tab_title = on;
+                            let snapshot = global_settings.peek().clone();
+                            if let Err(e) = settings_manager.read().save(&snapshot) {
+                                tracing::error!("settings save failed: {e}");
+                            }
+                        }
+                    }
+                }
+                // Saved the moment it is flipped, like the two above: the
+                // send gate reads it live at every call, so off revokes at once.
+                div {
+                    class: "flex items-center justify-between mt-4",
+                    div {
+                        label { class: "text-sm font-medium text-fg-muted", "Let Hobbes send messages into my other tabs" }
+                        p { class: "text-xs text-fg-muted",
+                            "Hobbes can pass a request you type or speak into another open tab and bring back its answer; unattended runs (the Heartbeat, timers) can never do this."
+                        }
+                    }
+                    input {
+                        r#type: "checkbox",
+                        class: "toggle-checkbox text-primary-600 focus:ring-primary-500 rounded border-faint bg-input",
+                        checked: "{s.hobbes_send_to_tabs}",
+                        onchange: move |e| {
+                            let on = e.value() == "true";
+                            local_settings.write().hobbes_send_to_tabs = on;
+                            // Only this field is saved (`shared::patch_draft`
+                            // keeps the draft's other unsaved edits).
+                            global_settings.write().hobbes_send_to_tabs = on;
+                            let snapshot = global_settings.peek().clone();
+                            if let Err(e) = settings_manager.read().save(&snapshot) {
+                                tracing::error!("settings save failed: {e}");
+                            }
+                        }
+                    }
+                }
                 div {
                     class: "flex items-center justify-between mt-4",
                     div {

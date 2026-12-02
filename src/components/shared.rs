@@ -219,6 +219,14 @@ pub struct ToolCall {
     /// controller finds it with `call_risk::pending_risk_hold`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub risk_reason: Option<String>,
+    /// The concrete tab a Hobbes tab tool's `session_id: "current"` meant
+    /// when the call was minted (`hobbes_tabs::pin_current_target`): the
+    /// tab the person was working in then. Harness-set at mint (cleared by
+    /// `builtin_tools::stamp_turn_origin`, never from model output), so the
+    /// model's own arguments are replayed to the provider unchanged while
+    /// the gates, the approval label and the dispatch all act on this tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_session_id: Option<String>,
 }
 
 /// Stop reason for a call cut off by the user's Stop.
@@ -302,6 +310,7 @@ impl ToolCall {
             read_sources: Vec::new(),
             origin: None,
             risk_reason: None,
+            target_session_id: None,
         }
     }
 

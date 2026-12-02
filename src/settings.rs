@@ -634,6 +634,21 @@ pub struct Settings {
     /// Read live at every call, so turning it off revokes at once.
     #[serde(default)]
     pub hobbes_read_tabs: bool,
+    /// The Hobbes tab's live context names the tab the person is working in
+    /// by title and project (`current_tab`). A title is that tab's company
+    /// data, so with this on the Hobbes session counts that company as read
+    /// (`current_tab::carry_title`). Off: only the tab's id, profile, state
+    /// and focus recency. On by default (existing installs too). Saved the
+    /// moment it is flipped, like `hobbes_read_tabs`.
+    #[serde(default = "default_true")]
+    pub hobbes_current_tab_title: bool,
+    /// The Hobbes tab may put a message into one of the person's ordinary
+    /// tabs and bring back its reply (`HOBBES_TAB_SEND`, `tab_send`), in a
+    /// turn the person started (typed or spoken; never an unattended one).
+    /// On by default (existing installs too). Saved the moment it is
+    /// flipped and read live at every call, so off revokes at once.
+    #[serde(default = "default_true")]
+    pub hobbes_send_to_tabs: bool,
     /// Also rotate the Hobbes chat once a day at [`Self::hobbes_rotate_at`],
     /// not only when it grows past the size caps (`session_rotation`). Off
     /// by default.
@@ -1436,6 +1451,8 @@ impl Default for Settings {
             terminal_enabled: false,
             heartbeat_enabled: false,
             hobbes_read_tabs: false,
+            hobbes_current_tab_title: true,
+            hobbes_send_to_tabs: true,
             // Fresh installs get it from `default_model_slots`.
             gemini_4_carbon_slot_seeded: true,
             gemini_4_nov_slots_seeded: true,
@@ -3950,6 +3967,24 @@ mod tests {
         assert!(Settings::default().gemini_4_carbon_slot_seeded);
         let old: Settings = serde_json::from_str("{}").unwrap_or_default();
         let _ = old;
+    }
+
+    #[test]
+    fn send_to_tabs_defaults_on_for_existing_installs() {
+        assert!(Settings::default().hobbes_send_to_tabs);
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        v.as_object_mut().unwrap().remove("hobbes_send_to_tabs");
+        let old: Settings = serde_json::from_value(v).unwrap();
+        assert!(old.hobbes_send_to_tabs);
+    }
+
+    #[test]
+    fn current_tab_title_defaults_on_for_existing_installs() {
+        assert!(Settings::default().hobbes_current_tab_title);
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        v.as_object_mut().unwrap().remove("hobbes_current_tab_title");
+        let old: Settings = serde_json::from_value(v).unwrap();
+        assert!(old.hobbes_current_tab_title);
     }
 
     #[test]

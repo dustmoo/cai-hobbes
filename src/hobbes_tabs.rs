@@ -15,14 +15,31 @@
 //!   rather than writing a trust rule, so the setting is the one place the
 //!   permission lives and turning it off revokes it at once.
 //! - **Cross-company accounting.** Reading a conversation brings its
-//!   company data into the Hobbes session. A successful read carries every
+//!   company data into the Hobbes session. A successful read stamps every
 //!   Composio profile whose data the conversation may hold
 //!   ([`read_sources`]: its home and reach, Composio results still in its
-//!   messages, its summary sources and its carried reads) into the Hobbes
-//!   session's `carried_reads`, stamped now, so `profile_reach`'s
-//!   cross-company hold sees them for the read window. A listing carries
-//!   nothing: it returns titles and metadata, never message text or
-//!   summaries (see [`list_tabs`]).
+//!   messages, its summary sources and its carried reads) on the read's own
+//!   call ([`stamp_read_sources`]), where `profile_reach`'s cross-company
+//!   hold counts them for as long as that message stays in the session. A
+//!   listing returns titles and metadata, never message text or summaries,
+//!   but titles are AI-written topics, so it carries the home profile of
+//!   each listed tab of another company into the Hobbes session's
+//!   `carried_reads` for the read window ([`list_sources`], [`list_tabs`]).
+//! - **"current".** A tab tool's `session_id` may be `"current"`: the tab
+//!   the person is working in (`crate::current_tab`). When the call is
+//!   minted the alias is pinned to the concrete id in a harness field
+//!   (`ToolCall::target_session_id`, [`pin_current_target`]); the model's
+//!   own arguments are left as it emitted them, so they replay to the
+//!   provider unchanged. The gates, the approval prompt and the dispatch
+//!   read the pinned tab, so the read after an approval is of that same tab.
+//!   A read of `"current"` defaults to a smaller window
+//!   ([`READ_CURRENT_DEFAULT`]).
+//! - **Sending.** `HOBBES_TAB_SEND` puts a message into one of the person's
+//!   open ordinary tabs and brings back that tab's reply (`crate::tab_send`).
+//!   Offered with the tab tools, refused by [`send_gate`] outside the live
+//!   Hobbes session, with `Settings::hobbes_send_to_tabs` off, or in a turn
+//!   the person didn't start (an unattended or unstamped call). It has no
+//!   approval prompt of its own.
 //! - **Store.** A conversation that isn't hydrated is read from its row
 //!   ([`crate::session_store::peek_session`]) without entering
 //!   `SessionState`; the listing reads metadata columns only.
@@ -38,6 +55,7 @@ use crate::settings::Settings;
 
 pub const TAB_LIST: &str = "HOBBES_TAB_LIST";
 pub const TAB_READ: &str = "HOBBES_TAB_READ";
+pub const TAB_SEND: &str = "HOBBES_TAB_SEND";
 
 /// Listing size: default and hard cap.
 pub const LIST_DEFAULT: usize = 20;
@@ -45,6 +63,8 @@ pub const LIST_MAX: usize = 50;
 /// Messages in one read: default and hard cap.
 pub const READ_DEFAULT: usize = 20;
 pub const READ_MAX: usize = 60;
+/// Messages in a read of the `"current"` tab when no `last` is given.
+pub const READ_CURRENT_DEFAULT: usize = 8;
 /// One message's text in a read.
 pub const MESSAGE_CHARS: usize = 2_000;
 /// One tool call's result in a read.
@@ -71,6 +91,12 @@ fn query_arg(args: &serde_json::Value) -> Option<String> {
 /// Whether `name` is one of the tab tools.
 pub fn is_tab_tool(name: &str) -> bool {
     matches!(name, TAB_LIST | TAB_READ)
+}
+
+/// Whether `name` is one of the tools offered only to the live Hobbes
+/// session: the two read-only tab tools and `HOBBES_TAB_SEND`.
+pub fn is_hobbes_tab_family(name: &str) -> bool {
+    is_tab_tool(name) || name == TAB_SEND
 }
 
 /// Whether the prompt for `session_id` carries the tab tools: only the live
@@ -124,19 +150,30 @@ pub fn allow_always(settings: &mut Settings) -> bool {
 pub const ALWAYS_LABEL: &str = "Always let Hobbes read other tabs (turns on Read other tabs in Settings → Planner)";
 
 /// The live-context line for the Hobbes session (a volatile key, so the
-/// cached prefix doesn't change with the setting).
-pub fn context_note(read_tabs: bool) -> &'static str {
-    if read_tabs {
-        "You can list and read the user's other conversations with HOBBES_TAB_LIST and HOBBES_TAB_READ (read-only). The user has allowed this in Settings."
+/// cached prefix doesn't change with the settings): whether reading asks
+/// first (`read_tabs`), and whether `HOBBES_TAB_SEND` may run (`send`).
+pub fn context_note(read_tabs: bool, send: bool) -> String {
+    let read = if read_tabs {
+        "You can list and read the user's other conversations with HOBBES_TAB_LIST and HOBBES_TAB_READ (read-only; session_id \"current\" is the tab they are working in). The user has allowed this in Settings."
     } else {
-        "You can list and read the user's other conversations with HOBBES_TAB_LIST and HOBBES_TAB_READ (read-only), but each call asks the user first (reading other tabs is off in Settings). Use them when another conversation would really help, and say why."
-    }
+        "You can list and read the user's other conversations with HOBBES_TAB_LIST and HOBBES_TAB_READ (read-only; session_id \"current\" is the tab they are working in), but each call asks the user first (reading other tabs is off in Settings). Use them when another conversation would really help, and say why."
+    };
+    let send = if send {
+        "When the user asks you to tell or ask one of their open tabs something, use HOBBES_TAB_SEND (session_id \"current\" when they say \"this tab\"); it brings back that tab's reply. Name the tab by its title, never its id, when you report back."
+    } else {
+        "HOBBES_TAB_SEND (passing a message into another tab) is off in Settings; if the user asks for it, tell them they can turn on \"Let Hobbes send messages into my other tabs\" in Settings → Hobbes."
+    };
+    format!("{read} {send}")
 }
 
 /// The approval prompt's name for the tab `id`: "“emoji title”" from memory
 /// when it is hydrated, else from its row (looked up off the UI thread),
 /// else the bare id.
 pub async fn tab_label(session_state: Signal<SessionState>, id: &str) -> String {
+    // An alias that couldn't be pinned (no current tab when it was minted).
+    if crate::current_tab::is_current_ref(id) {
+        return "(the tab you're working in)".to_string();
+    }
     let quote = |emoji: Option<&str>, title: String| {
         let emoji = emoji.map(str::trim).filter(|e| !e.is_empty()).map(|e| format!("{e} ")).unwrap_or_default();
         format!("“{emoji}{}”", cap(&single_line(&title), TITLE_CHARS))
@@ -158,6 +195,108 @@ pub async fn tab_label(session_state: Signal<SessionState>, id: &str) -> String 
     format!("(id {id})")
 }
 
+/// Whether a tab tool call's arguments address the `"current"` alias.
+fn addresses_current(args: &serde_json::Value) -> bool {
+    args.get("session_id").and_then(|v| v.as_str()).is_some_and(crate::current_tab::is_current_ref)
+}
+
+/// **Pure.** The concrete tab a tab tool call's `"current"` alias pins to:
+/// `pointer` when the arguments address the alias, else `None` (a concrete
+/// id needs no pin; with no pointer the alias stays for the dispatch to
+/// report, [`crate::current_tab::NO_CURRENT`]). The arguments themselves are
+/// never rewritten.
+pub fn pinned_target(args: &serde_json::Value, pointer: Option<&str>) -> Option<String> {
+    addresses_current(args).then(|| pointer.map(str::to_string)).flatten()
+}
+
+/// Pin a `HOBBES_TAB_READ` / `HOBBES_TAB_SEND` call's `"current"` alias to
+/// the tab the person is working in, when the call is minted
+/// (stream_manager), before it is stored, gated or shown for approval: the
+/// concrete id goes in `ToolCall::target_session_id` (harness-set, cleared
+/// at mint), never into the arguments, so the model's call replays to the
+/// provider exactly as it emitted it. The approval prompt then names the
+/// real tab (`tab_label`), and the dispatch after an approval — on the
+/// resume path in chat.rs — acts on that same tab even if the person has
+/// switched tabs since. Only in the live Hobbes session.
+pub fn pin_current_target(tool_call: &mut crate::components::shared::ToolCall, reader: &str, state: &SessionState) {
+    if !matches!(tool_call.tool_name.as_str(), TAB_READ | TAB_SEND) || !tab_tools_offered(reader) {
+        return;
+    }
+    let Ok(args) = serde_json::from_str::<serde_json::Value>(&tool_call.arguments) else { return };
+    if let Some(id) = pinned_target(&args, crate::current_tab::current_id(state).as_deref()) {
+        tool_call.target_session_id = Some(id);
+    }
+}
+
+/// The tab a tab tool call acts on: the id pinned at mint
+/// (`ToolCall::target_session_id`), else its `session_id` argument
+/// (trimmed), where a `"current"` alias that wasn't pinned resolves now (or
+/// reports there is no current tab).
+pub fn call_target(
+    pinned: Option<&str>,
+    args: &serde_json::Value,
+    state: &SessionState,
+    missing: &str,
+) -> Result<String, String> {
+    if let Some(id) = pinned.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(id.to_string());
+    }
+    let id = args
+        .get("session_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| missing.to_string())?;
+    crate::current_tab::resolve_session_ref(id, state)
+}
+
+// ── Sending (HOBBES_TAB_SEND) ───────────────────────────────────────────────
+
+/// The refusal outside the Hobbes tab.
+pub const SEND_NOT_HOBBES: &str =
+    "Sending messages into other tabs is only available in the Hobbes tab. Nothing was sent.";
+/// The refusal with the setting off.
+pub const SEND_OFF: &str = "Sending messages into other tabs is off in Settings (Settings → Hobbes → \"Let Hobbes send messages into my other tabs\"). Nothing was sent; tell the user they can turn it on there.";
+/// The refusal in a turn nobody started.
+pub const SEND_UNATTENDED: &str = "HOBBES_TAB_SEND runs only in a turn the user started (typed or spoken). This turn wasn't started by the user (a Heartbeat wake, a timer, a relay or returned work), and a turn nobody started can't send into their tabs. Nothing was sent; mention it to the user instead.";
+
+/// **Pure.** The scope decision for `HOBBES_TAB_SEND`, from harness state
+/// only: `is_hobbes` (the live Hobbes session), `enabled`
+/// (`Settings::hobbes_send_to_tabs`) and the call's origin stamp
+/// (`ToolCall::origin`; `None` = an unstamped call, which no one can be
+/// shown to have started). `Ok` proceeds (a typed or spoken turn); there
+/// is no "ask" outcome: the tool has no approval prompt of its own.
+pub fn send_gate(is_hobbes: bool, enabled: bool, origin: Option<crate::session::TurnOrigin>) -> Result<(), String> {
+    if !is_hobbes {
+        return Err(SEND_NOT_HOBBES.to_string());
+    }
+    if !enabled {
+        return Err(SEND_OFF.to_string());
+    }
+    match origin {
+        Some(o) if o.is_person() => Ok(()),
+        _ => Err(SEND_UNATTENDED.to_string()),
+    }
+}
+
+/// **Pure.** Whether `target` may receive a send from the Hobbes session
+/// `reader`: an ordinary tab (not a system session, not in the Hobbes
+/// lineage, not the reader) that is loaded in memory (`loaded`).
+pub fn send_target_check(target: &str, reader: &str, is_system: bool, in_lineage: bool, loaded: bool) -> Result<(), String> {
+    if target == reader || in_lineage {
+        return Err("That is the Hobbes tab itself (or one of its archives). HOBBES_TAB_SEND sends into the user's other tabs; HOBBES_TAB_LIST shows them. Nothing was sent.".to_string());
+    }
+    if is_system {
+        return Err("That conversation is a system session, not one of the user's tabs. HOBBES_TAB_LIST shows their tabs. Nothing was sent.".to_string());
+    }
+    if !loaded {
+        return Err(format!(
+            "No open tab with id '{target}'. A message can only go to a tab that is open: ask the user to open it (from History), or pick an open one from HOBBES_TAB_LIST. Nothing was sent."
+        ));
+    }
+    Ok(())
+}
+
 // ── Dispatch ────────────────────────────────────────────────────────────────
 
 /// Run a tab tool for `session_id` (from `dispatch_builtin_tool`). Re-checks
@@ -167,6 +306,7 @@ pub async fn dispatch(
     deps: crate::components::builtin_tools::BuiltinToolCtx,
     tool: &str,
     args: &serde_json::Value,
+    pinned: Option<&str>,
     session_id: &str,
     execution_id: &str,
     user_approved: bool,
@@ -185,7 +325,7 @@ pub async fn dispatch(
     let result = if tool == TAB_LIST {
         list_tabs(deps, args, session_id).await
     } else {
-        read_tab(deps, args, session_id, execution_id).await
+        read_tab(deps, args, pinned, session_id, execution_id).await
     };
     match result {
         Ok(text) => (ToolCallStatus::Completed, text),
@@ -208,7 +348,7 @@ pub struct TabEntry {
 }
 
 impl TabEntry {
-    fn from_session(s: &Session) -> Self {
+    pub(crate) fn from_session(s: &Session) -> Self {
         Self {
             id: s.id.clone(),
             title: s.display_title(),
@@ -346,7 +486,7 @@ fn resolve_project(projects: &[crate::todo::model::Project], p: &str) -> Option<
         .map(|x| x.id.clone())
 }
 
-fn profile_label(settings: &Settings, pin: Option<&str>) -> String {
+pub(crate) fn profile_label(settings: &Settings, pin: Option<&str>) -> String {
     let scope = crate::mcp::manager::profile_reach::ProfileScope::resolve(settings, "", pin, true);
     match scope.home_name() {
         Some(name) => name.to_string(),
@@ -407,7 +547,7 @@ pub fn format_list(
 }
 
 /// A fresh marker nonce for one tool result.
-fn new_nonce() -> String {
+pub(crate) fn new_nonce() -> String {
     uuid::Uuid::new_v4().simple().to_string().chars().take(12).collect()
 }
 
@@ -422,13 +562,16 @@ pub struct ReadWindow {
     pub query: Option<String>,
 }
 
+/// The read's window. With no `last`, [`READ_DEFAULT`] messages, or
+/// [`READ_CURRENT_DEFAULT`] when the call addresses `"current"`.
 pub fn parse_read_window(args: &serde_json::Value) -> ReadWindow {
+    let default = if addresses_current(args) { READ_CURRENT_DEFAULT } else { READ_DEFAULT };
     ReadWindow {
         last: args
             .get("last")
             .and_then(|v| v.as_u64())
             .map(|n| n as usize)
-            .unwrap_or(READ_DEFAULT)
+            .unwrap_or(default)
             .clamp(1, READ_MAX),
         before: args.get("before").and_then(|v| v.as_u64()).map(|n| n as usize),
         query: query_arg(args),
@@ -443,16 +586,13 @@ pub fn parse_read_window(args: &serde_json::Value) -> ReadWindow {
 pub async fn read_tab(
     deps: crate::components::builtin_tools::BuiltinToolCtx,
     args: &serde_json::Value,
+    pinned: Option<&str>,
     reader: &str,
     execution_id: &str,
 ) -> Result<String, String> {
-    let id = args
-        .get("session_id")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or("session_id is required (from HOBBES_TAB_LIST).")?
-        .to_string();
+    // A call pinned at mint time names its tab in `pinned`; an alias that
+    // got here unpinned (no tab then) resolves now, or reports there is none.
+    let id = call_target(pinned, args, &deps.session_state.peek(), "session_id is required (from HOBBES_TAB_LIST).")?;
     if id == reader || crate::system_sessions::is_system(&id) {
         return Err("That is the Hobbes tab itself; its history is already yours.".to_string());
     }
@@ -588,12 +728,12 @@ pub fn carry_sender_reads(
     carry_reads(session_state, to, &sources, now);
 }
 
-fn single_line(s: &str) -> String {
+pub(crate) fn single_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// At most `max` characters, with an ellipsis when cut.
-fn cap(s: &str, max: usize) -> String {
+pub(crate) fn cap(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
     } else {
@@ -645,10 +785,10 @@ fn message_body(m: &Message, capped: bool) -> Option<String> {
 
 /// The prefix on every line between a read's markers, so quoted content
 /// can't pass for a marker or a harness line.
-const FENCE: &str = "│ ";
+pub(crate) const FENCE: &str = "│ ";
 
 /// Every line of `text` behind [`FENCE`].
-fn fenced(text: &str) -> String {
+pub(crate) fn fenced(text: &str) -> String {
     text.split('\n').map(|l| format!("{FENCE}{l}")).collect::<Vec<_>>().join("\n")
 }
 
@@ -809,9 +949,122 @@ mod tests {
 
     #[test]
     fn the_context_note_says_whether_it_asks() {
-        assert!(context_note(false).contains("asks the user first"));
-        assert!(!context_note(true).contains("asks the user first"));
-        assert!(context_note(true).contains(TAB_READ) && context_note(false).contains(TAB_LIST));
+        for send in [true, false] {
+            assert!(context_note(false, send).contains("asks the user first"));
+            assert!(!context_note(true, send).contains("asks the user first"));
+            assert!(context_note(true, send).contains(TAB_READ) && context_note(false, send).contains(TAB_LIST));
+            assert!(context_note(true, send).contains("\"current\"") && context_note(false, send).contains("\"current\""));
+        }
+        // Sending: how to use it, or that it is off.
+        for read in [true, false] {
+            let on = context_note(read, true);
+            assert!(on.contains(TAB_SEND) && on.contains("\"this tab\"") && on.contains("by its title, never its id"), "{on}");
+            let off = context_note(read, false);
+            assert!(off.contains(TAB_SEND) && off.contains("off in Settings"), "{off}");
+        }
+    }
+
+    #[test]
+    fn the_send_gate_refuses_outside_hobbes_when_off_and_when_unattended() {
+        use crate::session::TurnOrigin;
+        // Passes: the person's own turn, typed or spoken.
+        assert_eq!(send_gate(true, true, Some(TurnOrigin::User)), Ok(()));
+        assert_eq!(send_gate(true, true, Some(TurnOrigin::Voice)), Ok(()));
+        // Not the Hobbes tab: refused whatever else holds.
+        for origin in [Some(TurnOrigin::User), Some(TurnOrigin::Voice), None] {
+            assert_eq!(send_gate(false, true, origin), Err(SEND_NOT_HOBBES.to_string()));
+        }
+        // Setting off.
+        let off = send_gate(true, false, Some(TurnOrigin::User)).unwrap_err();
+        assert!(off.contains("off in Settings") && off.contains("Let Hobbes send messages into my other tabs"), "{off}");
+        // A turn nobody started: a Heartbeat wake, or an unstamped call.
+        assert_eq!(send_gate(true, true, Some(TurnOrigin::Heartbeat)), Err(SEND_UNATTENDED.to_string()));
+        assert_eq!(send_gate(true, true, None), Err(SEND_UNATTENDED.to_string()));
+        // No "ask" outcome exists: Ok or a refusal.
+    }
+
+    #[test]
+    fn the_send_target_must_be_an_open_ordinary_tab() {
+        assert_eq!(send_target_check("tab", "hobbes", false, false, true), Ok(()));
+        let own = send_target_check("hobbes", "hobbes", true, true, true).unwrap_err();
+        assert!(own.contains("Hobbes tab itself"), "{own}");
+        let archive = send_target_check("old-hobbes", "hobbes", true, true, true).unwrap_err();
+        assert!(archive.contains("archives"), "{archive}");
+        let system = send_target_check("hb", "hobbes", true, false, true).unwrap_err();
+        assert!(system.contains("system session") && system.contains(TAB_LIST), "{system}");
+        let closed = send_target_check("tab", "hobbes", false, false, false).unwrap_err();
+        assert!(closed.contains("open it") && closed.contains(TAB_LIST), "{closed}");
+    }
+
+    #[test]
+    fn a_send_is_pinned_without_a_read_window_and_its_arguments_stay() {
+        let mut state = SessionState::default();
+        let hobbes = state.create_session_raw(None);
+        crate::system_sessions::set_current(&hobbes);
+        let mut tc = ToolCall::new(
+            "hobbes-core".into(),
+            TAB_SEND.into(),
+            serde_json::json!({"session_id": "current", "message": "rerun the tests"}),
+            None,
+            None,
+        );
+        let before = tc.arguments.clone();
+        // The pure pin: the pointer, and nothing written into the arguments.
+        let args: serde_json::Value = serde_json::from_str(&tc.arguments).unwrap();
+        assert_eq!(pinned_target(&args, Some("tab-9")).as_deref(), Some("tab-9"));
+        tc.target_session_id = pinned_target(&args, Some("tab-9"));
+        assert_eq!(tc.arguments, before, "the model's arguments are replayed unchanged");
+        assert!(!tc.arguments.contains("last"), "a send gets no read window");
+        // The dispatch acts on the pinned tab.
+        assert_eq!(call_target(tc.target_session_id.as_deref(), &args, &state, "x"), Ok("tab-9".to_string()));
+        // Through pin_current_target with no pointer in this test: nothing set.
+        let mut unpinned = ToolCall::new("hobbes-core".into(), TAB_SEND.into(), args.clone(), None, None);
+        pin_current_target(&mut unpinned, &hobbes, &state);
+        assert_eq!(unpinned.target_session_id, None);
+        assert_eq!(unpinned.arguments, before);
+        // Unpinned "current" with no pointer: the dispatch says there is none.
+        assert_eq!(call_target(None, &args, &state, "x"), Err(crate::current_tab::NO_CURRENT.to_string()));
+        assert_eq!(call_target(None, &serde_json::json!({}), &state, "missing"), Err("missing".to_string()));
+        assert_eq!(call_target(None, &serde_json::json!({"session_id": " abc "}), &state, "x"), Ok("abc".to_string()));
+        // Stamping a fresh mint clears a target the model can't have set.
+        unpinned.target_session_id = Some("forged".into());
+        crate::components::builtin_tools::stamp_turn_origin(&mut unpinned, crate::session::TurnOrigin::User);
+        assert_eq!(unpinned.target_session_id, None);
+    }
+
+    #[test]
+    fn current_is_pinned_to_the_pointer_with_a_smaller_window() {
+        let args = serde_json::json!({"session_id": "current"});
+        assert_eq!(pinned_target(&args, Some("tab-9")).as_deref(), Some("tab-9"));
+        assert_eq!(parse_read_window(&args).last, READ_CURRENT_DEFAULT);
+        // An explicit window is kept (and still capped).
+        let args = serde_json::json!({"session_id": " Current ", "last": 500, "query": "x"});
+        assert_eq!(pinned_target(&args, Some("tab-9")).as_deref(), Some("tab-9"));
+        assert_eq!(parse_read_window(&args).last, READ_MAX);
+        // No pointer: nothing pinned; the alias stays for the read to report.
+        assert_eq!(pinned_target(&serde_json::json!({"session_id": "current"}), None), None);
+        // A concrete id needs no pin, and keeps the default window.
+        let args = serde_json::json!({"session_id": "abc"});
+        assert_eq!(pinned_target(&args, Some("tab-9")), None);
+        assert_eq!(parse_read_window(&args).last, READ_DEFAULT);
+    }
+
+    #[test]
+    fn pinning_rewrites_only_a_hobbes_tab_read() {
+        let mut state = SessionState::default();
+        let hobbes = state.create_session_raw(None);
+        crate::system_sessions::set_current(&hobbes);
+        let call = |tool: &str| {
+            ToolCall::new("hobbes-core".into(), tool.into(), serde_json::json!({"session_id": "current"}), None, None)
+        };
+        // No pointer in this test's state: unchanged either way.
+        let mut tc = call(TAB_READ);
+        let before = tc.arguments.clone();
+        pin_current_target(&mut tc, &hobbes, &state);
+        assert_eq!(tc.arguments, before);
+        let mut other = call("HOBBES_TODO_LIST");
+        pin_current_target(&mut other, &hobbes, &state);
+        assert_eq!(other.arguments, before);
     }
 
     #[test]

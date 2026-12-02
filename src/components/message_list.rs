@@ -778,8 +778,10 @@ pub fn MessageList(
 const RELAY_COLLAPSE_CHARS: usize = 600;
 const RELAY_COLLAPSE_LINES: usize = 8;
 
-/// A dispatch relay (`todo::relay`): the AI bubble in a slightly lighter
-/// grey, under a small header naming the other chat. Clicking the header
+/// A dispatch relay (`todo::relay`), or a message Hobbes passed into a tab
+/// (`HOBBES_TAB_SEND`: "to tab · <tab title>" in Hobbes, "via Hobbes" in
+/// the tab): the AI bubble in a slightly lighter grey, under a
+/// small header naming the other chat. Clicking the header
 /// switches to that chat; a long relay starts collapsed.
 #[component]
 fn RelayBubble(
@@ -794,15 +796,19 @@ fn RelayBubble(
         || note.text.lines().count() > RELAY_COLLAPSE_LINES;
     let mut expanded = use_signal(|| false);
     let collapsed = long && !expanded();
-    // Parent → worker points down-right, worker → parent up-left.
-    let down = matches!(note.direction, RelayDirection::ToWorker | RelayDirection::FromParent);
+    // Parent → worker (and Hobbes → a tab) points down-right, worker →
+    // parent up-left.
+    let down = matches!(
+        note.direction,
+        RelayDirection::ToWorker | RelayDirection::FromParent | RelayDirection::ToTab | RelayDirection::FromHobbes
+    );
     let kind = match note.kind {
         RelayKind::Question => Some("question"),
         RelayKind::Result => Some("result"),
         RelayKind::Report => Some("finished"),
         RelayKind::Progress | RelayKind::Message => None,
     };
-    let header = format!("{} · {}", note.direction.label(), note.peer_title);
+    let header = note.header();
     let peer = note.peer_session_id.clone();
     rsx! {
         div {

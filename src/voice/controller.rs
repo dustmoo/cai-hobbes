@@ -620,7 +620,9 @@ pub fn system_instruction(now: chrono::DateTime<chrono::Local>, tail: &str) -> S
          they say goodbye, call {end}.\n\n\
          You only see the end of the Hobbes tab below. The brain has the whole history, its \
          summary and their other tabs, so if they ask what you remember or about anything \
-         earlier, ask the brain rather than saying you can't see it.\n\n\
+         earlier, ask the brain rather than saying you can't see it. The brain also knows which \
+         tab they are working in: pass references like \"this tab\" or \"the tab I'm in\" to it \
+         unchanged rather than guessing which one they mean.\n\n\
          It is {time}.",
         brain = tools::ASK_BRAIN,
         end = tools::END_CONVERSATION,
@@ -821,6 +823,10 @@ async fn run_session(ctx: BuiltinToolCtx, rx: &mut mpsc::UnboundedReceiver<Voice
     // and when the person last said something (input transcript).
     let mut in_flight_asks: HashMap<String, InFlightAsk> = HashMap::new();
     let mut last_speech: Option<Instant> = None;
+    // The tab the person was working in when they started speaking (the
+    // first speech of an utterance; cleared when the voice's turn ends), so a
+    // brain request names it even if they switch tabs before it runs.
+    let mut speech_tab: Option<Option<String>> = None;
     let (brain_tx, mut brain_rx) = mpsc::unbounded_channel::<(String, BrainOutcome)>();
     let mut ending_at: Option<Instant> = None;
     // Goodbye audio seen since the end was asked for.
@@ -935,6 +941,9 @@ async fn run_session(ctx: BuiltinToolCtx, rx: &mut mpsc::UnboundedReceiver<Voice
                         // more of the same one after the ask.
                         if t.chars().any(char::is_alphanumeric) {
                             last_speech = Some(Instant::now());
+                            if speech_tab.is_none() {
+                                speech_tab = Some(crate::current_tab::current_id(&ctx.session_state.peek()));
+                            }
                         }
                         heard.push(&t);
                         last_activity = Instant::now();
@@ -987,6 +996,7 @@ async fn run_session(ctx: BuiltinToolCtx, rx: &mut mpsc::UnboundedReceiver<Voice
                         model_turn_seq += 1;
                         after_tool_call = false;
                         stats.turns += 1;
+                        speech_tab = None;
                         if let Some(rest) = spoke_markers.finish() {
                             spoke.push(&rest);
                         }
@@ -1044,8 +1054,25 @@ async fn run_session(ctx: BuiltinToolCtx, rx: &mut mpsc::UnboundedReceiver<Voice
                                     let tx = brain_tx.clone();
                                     let sid = voice_session.clone();
                                     let st = ctx.session_state;
+                                    // The tab they were in when they started
+                                    // speaking (else now), named per the title
+                                    // setting; a title it names is that tab's
+                                    // company data, carried into the Hobbes
+                                    // session as a listing would.
+                                    let tab = {
+                                        let settings = ctx.settings.peek().clone();
+                                        let tab_id = speech_tab
+                                            .take()
+                                            .unwrap_or_else(|| crate::current_tab::current_id(&st.peek()));
+                                        let tab = tab_id.and_then(|id| crate::current_tab::voice_tab(&st.peek(), &settings, &id));
+                                        if let Some(t) = tab.as_ref().filter(|t| t.title.is_some()) {
+                                            let reader = crate::system_sessions::current_for(&sid);
+                                            crate::current_tab::carry_title(st, &settings, &reader, &t.id, chrono::Utc::now());
+                                        }
+                                        tab
+                                    };
                                     spawn(async move {
-                                        let outcome = brain::run(st, sid, request, handle, crate::session_streaming).await;
+                                        let outcome = brain::run(st, sid, request, tab, handle, crate::session_streaming).await;
                                         let _ = tx.send((id, outcome));
                                     });
                                 }

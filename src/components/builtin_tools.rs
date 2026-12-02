@@ -68,6 +68,7 @@ pub const BUILTIN_TOOLS: &[&str] = &[
     "HOBBES_AGENT_TIME",
     "HOBBES_TAB_LIST",
     "HOBBES_TAB_READ",
+    "HOBBES_TAB_SEND",
 ];
 
 #[allow(dead_code)]
@@ -272,6 +273,9 @@ pub fn stamp_turn_origin(tool_call: &mut ToolCall, origin: crate::session::TurnO
     tool_call.risk_reason = None;
     tool_call.hold_reason = None;
     tool_call.hold_rule_key = None;
+    // And the tab a "current" alias was pinned to
+    // (`hobbes_tabs::pin_current_target`, which runs right after this).
+    tool_call.target_session_id = None;
 }
 
 /// **The Heartbeat scope gate**, run by BOTH tool-call sites right after
@@ -320,6 +324,27 @@ pub fn tab_read_gate(deps: BuiltinToolCtx, tool_call: &ToolCall, session_id: &st
         crate::hobbes_tabs::TabGate::Ask => AgentTimeGate::ForceApproval,
         crate::hobbes_tabs::TabGate::Refuse(message) => {
             tracing::info!(session_id, tool = %tool_call.tool_name, "Tab-read gate refused a tool call");
+            AgentTimeGate::Refuse(message)
+        }
+    }
+}
+
+/// **The tab-send gate** (`hobbes_tabs::send_gate`): `HOBBES_TAB_SEND`
+/// runs only in the live Hobbes session, only with
+/// `Settings::hobbes_send_to_tabs` on, and only in a turn the person started
+/// (typed or spoken, from the call's own origin stamp: an unattended or
+/// unstamped call is refused). Refuse or Proceed, never an approval hold:
+/// the tool has no prompt of its own. Reads harness state only. A no-op for
+/// every other tool.
+pub fn tab_send_gate(deps: BuiltinToolCtx, tool_call: &ToolCall, session_id: &str) -> AgentTimeGate {
+    if tool_call.tool_name != crate::hobbes_tabs::TAB_SEND {
+        return AgentTimeGate::Proceed;
+    }
+    let enabled = deps.settings.peek().hobbes_send_to_tabs;
+    match crate::hobbes_tabs::send_gate(crate::hobbes_tabs::tab_tools_offered(session_id), enabled, tool_call.origin) {
+        Ok(()) => AgentTimeGate::Proceed,
+        Err(message) => {
+            tracing::info!(session_id, tool = %tool_call.tool_name, "Tab-send gate refused a tool call");
             AgentTimeGate::Refuse(message)
         }
     }
@@ -415,8 +440,10 @@ pub fn stricter_gate(first: AgentTimeGate, second: AgentTimeGate) -> AgentTimeGa
     }
 }
 
-/// All scope gates in order: agent time first, then (when it proceeds) the
-/// Heartbeat's, then the call risk gate, then the tab-read gate. The one
+/// All scope gates in order: the tab-send gate's refusal first (it reads
+/// only harness state and has no hold, so its specific message wins), then
+/// agent time, then (when it proceeds) the Heartbeat's, then the call risk
+/// gate, then the tab-read gate. The one
 /// entry point the two tool-call sites use, so neither can run one gate
 /// without the others. The risk gate composes with whatever came before it
 /// (the stricter result wins, so a Heartbeat hold of a malformed call is
@@ -429,6 +456,9 @@ pub fn scope_gates(
     session_id: &str,
     user_approved: bool,
 ) -> AgentTimeGate {
+    if let refused @ AgentTimeGate::Refuse(_) = tab_send_gate(deps, tool_call, session_id) {
+        return refused;
+    }
     let earlier = match agent_time_gate(deps, tool_call, args_json, session_id, user_approved) {
         AgentTimeGate::Proceed => heartbeat_gate(tool_call, args_json, session_id, user_approved),
         other => other,
@@ -818,11 +848,20 @@ pub async fn dispatch_builtin_tool(
                 deps,
                 &tool_call.tool_name,
                 args_json,
+                tool_call.target_session_id.as_deref(),
                 session_id,
                 &tool_call.execution_id,
                 user_approved,
             )
             .await;
+            Some(BuiltinOutcome { status, response, persist: true })
+        }
+
+        // The Hobbes tab passing a message into one of the person's tabs
+        // and waiting for its reply (tab_send). The gate is re-checked
+        // inside. Persisted: the outgoing relay, and a reply's sources.
+        "HOBBES_TAB_SEND" => {
+            let (status, response) = crate::tab_send::dispatch(deps, tool_call, args_json, session_id).await;
             Some(BuiltinOutcome { status, response, persist: true })
         }
 
@@ -1640,6 +1679,94 @@ mod tests {
             ctx.settings.clone().write().hobbes_read_tabs = false;
             assert_eq!(gate(crate::hobbes_tabs::TAB_READ, TurnOrigin::Heartbeat, &hobbes, false), AgentTimeGate::ForceApproval);
             assert_eq!(run(&read, &hobbes, false).status, ToolCallStatus::Error);
+            rsx! { div {} }
+        });
+        crate::test_support::rebuild_or_fail(&mut dom);
+    }
+
+    /// HOBBES_TAB_SEND on both tool-call paths: refused outside Hobbes, with
+    /// the setting off, and in a turn nobody started (unattended or
+    /// unstamped), approved or not; never held for approval; then dispatch
+    /// end to end: target checks, delivery into the pinned tab, and a wait
+    /// that ends as soon as its own call is no longer running (Stop).
+    #[test]
+    fn tab_sends_run_only_in_a_persons_turn_in_hobbes() {
+        use crate::session::TurnOrigin;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        let mut dom = VirtualDom::new(|| {
+            let ctx = crate::todo::dispatch::tests::test_ctx_with(crate::todo::PlannerState::default(), Settings::default());
+            let (hobbes, tab) = {
+                let mut state = ctx.session_state;
+                let mut state = state.write();
+                (state.create_session_raw(None), state.create_session_raw(None))
+            };
+            crate::system_sessions::set_current(&hobbes);
+            crate::components::chat_queue::CHAT_QUEUE.write().clear();
+            let send = crate::hobbes_tabs::TAB_SEND;
+            let mut settings = ctx.settings;
+            let args = serde_json::json!({ "session_id": "current", "message": "rerun the tests", "wait": false });
+            let call = |origin: Option<TurnOrigin>| {
+                let mut tc = ToolCall::new("hobbes-core".into(), send.into(), args.clone(), None, None);
+                if let Some(o) = origin {
+                    stamp_turn_origin(&mut tc, o);
+                }
+                tc.target_session_id = Some(tab.clone());
+                tc
+            };
+            let gate = |origin: Option<TurnOrigin>, sid: &str, approved: bool| scope_gates(ctx, &call(origin), &args, sid, approved);
+            for approved in [false, true] {
+                // The person's turn, typed or spoken: proceeds, never held.
+                assert_eq!(gate(Some(TurnOrigin::User), &hobbes, approved), AgentTimeGate::Proceed);
+                assert_eq!(gate(Some(TurnOrigin::Voice), &hobbes, approved), AgentTimeGate::Proceed);
+                // Nobody started it: refused with the send gate's own words.
+                for origin in [Some(TurnOrigin::Heartbeat), None] {
+                    assert_eq!(
+                        gate(origin, &hobbes, approved),
+                        AgentTimeGate::Refuse(crate::hobbes_tabs::SEND_UNATTENDED.to_string()),
+                        "{origin:?}"
+                    );
+                }
+                // Outside the Hobbes tab.
+                assert_eq!(
+                    gate(Some(TurnOrigin::User), &tab, approved),
+                    AgentTimeGate::Refuse(crate::hobbes_tabs::SEND_NOT_HOBBES.to_string())
+                );
+            }
+            assert!(!builtin_needs_approval(ctx, &call(Some(TurnOrigin::User)), &args, &hobbes));
+            // Off in Settings.
+            settings.write().hobbes_send_to_tabs = false;
+            assert_eq!(
+                gate(Some(TurnOrigin::User), &hobbes, false),
+                AgentTimeGate::Refuse(crate::hobbes_tabs::SEND_OFF.to_string())
+            );
+            let handle = tokio::runtime::Handle::current();
+            let run = |tc: &ToolCall, a: &serde_json::Value, sid: &str| {
+                handle.block_on(dispatch_builtin_tool(ctx, tc, a, sid, None, false)).expect("a built-in")
+            };
+            // Dispatch re-checks the gate.
+            let out = run(&call(Some(TurnOrigin::User)), &args, &hobbes);
+            assert_eq!((out.status, out.response.as_str()), (ToolCallStatus::Error, crate::hobbes_tabs::SEND_OFF));
+            settings.write().hobbes_send_to_tabs = true;
+            // Into the Hobbes tab itself, or a tab that isn't open: refused.
+            let mut own = call(Some(TurnOrigin::User));
+            own.target_session_id = Some(hobbes.clone());
+            assert!(run(&own, &args, &hobbes).response.contains("Hobbes tab itself"));
+            let mut closed = call(Some(TurnOrigin::User));
+            closed.target_session_id = Some("not-open".into());
+            assert!(run(&closed, &args, &hobbes).response.contains("No open tab"));
+            // Pinned "current", no wait: delivered into that tab at once.
+            let out = run(&call(Some(TurnOrigin::User)), &args, &hobbes);
+            assert_eq!(out.status, ToolCallStatus::Completed, "{}", out.response);
+            assert!(out.response.starts_with("Sent to the tab"), "{}", out.response);
+            assert!(out.persist);
+            assert_eq!(crate::components::chat_queue::CHAT_QUEUE.peek().get(&tab).map(|q| q.len()), Some(1));
+            // Waiting, with this call not running in the Hobbes session (as
+            // after a Stop): the wait ends on its first poll.
+            let waiting = serde_json::json!({ "session_id": "current", "message": "and the lints" });
+            let out = run(&call(Some(TurnOrigin::User)), &waiting, &hobbes);
+            assert_eq!(out.status, ToolCallStatus::Error);
+            assert!(out.response.starts_with("Cancelled: Stopped by you."), "{}", out.response);
             rsx! { div {} }
         });
         crate::test_support::rebuild_or_fail(&mut dom);

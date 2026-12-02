@@ -182,11 +182,12 @@ impl<'a> PromptBuilder<'a> {
                     .map(|tool| ToolDefinition::from_mcp(tool, crate::mcp::manager::HOBBES_CORE_SERVER)),
             );
         }
-        // The Hobbes tab reading other conversations (hobbes_tabs): offered
-        // only to the live Hobbes session, whatever the setting says (with it
-        // off, each call asks the person). Fixed definitions, so the cached
-        // tool prefix never changes with the setting.
-        tools.retain(|t: &ToolDefinition| !crate::hobbes_tabs::is_tab_tool(&t.name));
+        // The Hobbes tab reading other conversations and sending into them
+        // (hobbes_tabs, tab_send): offered only to the live Hobbes session,
+        // whatever the settings say (reading off: each call asks the person;
+        // sending off: refused at dispatch). Fixed definitions, so the cached
+        // tool prefix never changes with the settings.
+        tools.retain(|t: &ToolDefinition| !crate::hobbes_tabs::is_hobbes_tab_family(&t.name));
         let tab_tools_offered = crate::hobbes_tabs::tab_tools_offered(&self.session.id);
         if tab_tools_offered {
             tools.extend(
@@ -396,14 +397,26 @@ impl<'a> PromptBuilder<'a> {
             );
         }
 
-        // Whether the tab tools need the person's approval: a live key (not
+        // Whether the tab tools need the person's approval, and whether
+        // HOBBES_TAB_SEND may run: a live key (not
         // in STABLE_CONTEXT_KEYS), so flipping the setting reaches the model
         // through the context ledger instead of rewriting the cached prefix.
         if tab_tools_offered {
             system_context_map.insert(
                 "other_tabs".to_string(),
-                json!(crate::hobbes_tabs::context_note(self.settings.hobbes_read_tabs)),
+                json!(crate::hobbes_tabs::context_note(
+                    self.settings.hobbes_read_tabs,
+                    self.settings.hobbes_send_to_tabs,
+                )),
             );
+        }
+        // The tab the person is working in (current_tab): live, so it
+        // reaches the model through the ledger when it changes. Absent with
+        // no pointer (the ledger then records it cleared).
+        if tab_tools_offered {
+            if let Some(line) = &self.current_tab {
+                system_context_map.insert("current_tab".to_string(), json!(line));
+            }
         }
 
         // Check for fully configured Composio profiles and inject context

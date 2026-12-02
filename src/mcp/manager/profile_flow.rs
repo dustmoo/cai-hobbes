@@ -790,6 +790,7 @@ mod tests {
                 execution_id: exec.into(),
                 hold_rule_key: Some(key.into()),
                 risk_reason: risk.map(str::to_string),
+                target_session_id: None,
                 origin,
                 round_id: Some(round.into()),
                 ..Default::default()
