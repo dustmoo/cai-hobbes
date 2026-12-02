@@ -409,7 +409,7 @@ against the official pricing pages.
 | Gemini | `src/llm/gemini.rs` → `GeminiModel::get_rates` | ai.google.dev/gemini-api/docs/pricing |
 | Claude | `src/llm/claude_models.rs` → `input_price_per_mtok` / `output_price_per_mtok` / `cache_read_price_per_mtok` / `price_multiplier` (prompt-length tiers) | platform.claude.com/docs/en/about-claude/pricing |
 
-> **Last verified**: Claude 2026-10-07 (added Haiku 5.5 and its >100k-token price tier via `price_multiplier`); Gemini 2026-11-10 (added 4 Carbon, GA that day: same rates, dates and implicit-only caching as 4 Argon; 4 Argon added 2026-10-15 with dated intro pricing through 2026-11-30 and a 5% cached-input rate via `cached_input_multiplier`); OpenAI 2026-06-17.
+> **Last verified**: Claude 2026-11-25 (added Fable 5.2 at $8/$40; Sonnet 5.5 cache reads now $0.10; Sonnet 4.5 dropped from the picker ahead of its 2026-11-30 retirement; Haiku 5.5 and its >100k-token tier via `price_multiplier` date from 2026-10-07); Gemini 2026-12-01 (unknown models now return no cost; thinking tokens billed at the output rate; 4 Hydrogen $1.50/$7.50 and 4 Neon $3.00/$15.00 added 2026-11-20); before that 2026-11-10 (added 4 Carbon, GA that day: same rates, dates and implicit-only caching as 4 Argon; 4 Argon added 2026-10-15 with dated intro pricing through 2026-11-30 and a 5% cached-input rate via `cached_input_multiplier`); OpenAI 2026-11-25 (added GPT-6.2 Astra and Sol, GPT-5.2, 5.2 Pro, 5.1 and o3-pro; long-context surcharge on GPT-5.4; rows for shut-down models removed).
 
 **Rules**:
 - Match models by **family with a version/dash boundary**, never a bare

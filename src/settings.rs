@@ -4268,7 +4268,7 @@ mod allowed_model_tests {
         let s = test_delegation_settings();
         let p = pairs(&s);
         let expect: Vec<(String, String)> = [
-            ("Claude", "claude-fable-5-1"),
+            ("Claude", "claude-fable-5-2"),
             ("Claude", "claude-haiku-5-5"),
             ("Claude", "claude-opus-5-5"),
             ("Claude", "claude-sonnet-5-5"),
@@ -4287,7 +4287,7 @@ mod allowed_model_tests {
         assert_eq!(s.allowed_models(), s.allowed_models());
         assert_eq!(
             allowed_models_listing(&s.allowed_models()),
-            "Claude: claude-fable-5-1, claude-haiku-5-5, claude-opus-5-5, claude-sonnet-5-5; \
+            "Claude: claude-fable-5-2, claude-haiku-5-5, claude-opus-5-5, claude-sonnet-5-5; \
              Local: qwen-3.6"
         );
     }
@@ -4312,7 +4312,7 @@ mod allowed_model_tests {
 
         // Errors list what is allowed; never a silent fallback.
         let e = s.resolve_model_choice(None, Some("gpt-9")).unwrap_err();
-        assert!(e.contains("gpt-9") && e.contains("Claude: claude-fable-5-1"), "{e}");
+        assert!(e.contains("gpt-9") && e.contains("Claude: claude-fable-5-2"), "{e}");
         let e = s.resolve_model_choice(Some("Bedrock"), Some("claude-haiku-5-5")).unwrap_err();
         assert!(e.contains("unknown connector 'Bedrock'") && e.contains("allowed:"), "{e}");
         let e = s.resolve_model_choice(Some("Local"), Some("claude-haiku-5-5")).unwrap_err();

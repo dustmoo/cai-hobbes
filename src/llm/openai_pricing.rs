@@ -8,9 +8,12 @@
 //! Prices are USD per 1M tokens. This is a **manually maintained** table that
 //! drifts as OpenAI revises pricing — re-verify against the official page and
 //! bump the date when you touch it (see SYSTEM_PATTERNS P-013).
-//! Last verified: 2026-11-05 against developers.openai.com/api/docs/pricing.
-//! Added gpt-6.1 (`sol`/`terra`), gpt-6-sol, gpt-6-luna and gpt-6-rosalind;
-//! confirmed gpt-6-astra ($10/$1/$50) and the gpt-5.6 / gpt-5.5 rows unchanged.
+//! Last verified: 2026-11-25 against developers.openai.com/api/docs/pricing
+//! and /deprecations. Added gpt-6.2 (`astra`/`sol`), gpt-5.2, gpt-5.2-pro,
+//! gpt-5.1 and o3-pro; gpt-5.4 and gpt-5.4-pro now carry the long-context
+//! surcharge; dropped the rows shut down on 2026-10-23 (o1, o1-pro, o1-mini,
+//! o3-mini, o4-mini, gpt-4.1-nano). The gpt-5 family, o3 and o3-pro shut
+//! down on 2026-12-11; gpt-4o / gpt-4.1 snapshots on 2027-01-14.
 //! Reasoning tokens are billed as output tokens and are already included in the
 //! reported output count, so no special handling is needed.
 //!
@@ -18,7 +21,7 @@
 //! (`input_tokens_details.cached_tokens` / `prompt_tokens_details.cached_tokens`);
 //! those are billed at the cached rate, the rest at the full input rate.
 //!
-//! Long context: on the gpt-5.5 and later families, a request with more than
+//! Long context: on the gpt-5.4 (not mini/nano) and later families, a request with more than
 //! [`LONG_CONTEXT_THRESHOLD`] input tokens is billed at 2x input / cached input
 //! and 1.5x output for the whole request.
 //!
@@ -43,7 +46,7 @@ const fn p(input: f64, cached: f64, output: f64) -> OpenAiPrice {
     OpenAiPrice { input_per_1m: input, cached_input_per_1m: cached, output_per_1m: output, long_context: false }
 }
 
-/// A price with the long-context surcharge (gpt-5.5 and later).
+/// A price with the long-context surcharge (gpt-5.4 and later flagships).
 const fn lc(input: f64, cached: f64, output: f64) -> OpenAiPrice {
     OpenAiPrice { input_per_1m: input, cached_input_per_1m: cached, output_per_1m: output, long_context: true }
 }
@@ -52,6 +55,9 @@ const fn lc(input: f64, cached: f64, output: f64) -> OpenAiPrice {
 /// and `gpt-5-mini` are matched before the bare `gpt-5` entry. Matching is by
 /// `starts_with`, which also covers dated snapshots (`gpt-5-2026-…`).
 const PRICES: &[(&str, OpenAiPrice)] = &[
+    // ── gpt-6.2 family ────────────────────────────────────────────────
+    ("gpt-6.2-astra", lc(8.0, 0.40, 40.0)),
+    ("gpt-6.2-sol", lc(2.0, 0.10, 10.0)),
     // ── gpt-6.1 family ────────────────────────────────────────────────
     ("gpt-6.1-sol", lc(2.0, 0.10, 10.0)),
     ("gpt-6.1-terra", lc(1.0, 0.05, 5.0)),
@@ -74,29 +80,29 @@ const PRICES: &[(&str, OpenAiPrice)] = &[
     ("gpt-5.5-cyber", p(12.50, 1.25, 75.0)),
     ("gpt-5.5", lc(5.0, 0.50, 30.0)),
     // ── gpt-5.4 family ────────────────────────────────────────────────
-    ("gpt-5.4-pro", p(30.0, 30.0, 180.0)),
+    ("gpt-5.4-pro", lc(30.0, 30.0, 180.0)),
     ("gpt-5.4-mini", p(0.75, 0.075, 4.50)),
     ("gpt-5.4-nano", p(0.20, 0.02, 1.25)),
-    ("gpt-5.4", p(2.50, 0.25, 15.0)),
+    ("gpt-5.4", lc(2.50, 0.25, 15.0)),
+    // ── gpt-5.2 / gpt-5.1 ─────────────────────────────────────────────
+    // No cached rate is listed for the pro tier: cached input bills in full.
+    ("gpt-5.2-pro", p(21.0, 21.0, 168.0)),
+    ("gpt-5.2", p(1.75, 0.175, 14.0)),
+    ("gpt-5.1", p(1.25, 0.125, 10.0)),
     // ── gpt-5 family ──────────────────────────────────────────────────
     ("gpt-5-pro", p(15.0, 15.0, 120.0)),
     ("gpt-5-mini", p(0.25, 0.025, 2.0)),
     ("gpt-5-nano", p(0.05, 0.005, 0.40)),
     ("gpt-5", p(1.25, 0.125, 10.0)),
     // ── gpt-4.1 family ────────────────────────────────────────────────
-    ("gpt-4.1-nano", p(0.10, 0.025, 0.40)),
     ("gpt-4.1-mini", p(0.40, 0.10, 1.60)),
     ("gpt-4.1", p(2.0, 0.50, 8.0)),
     // ── gpt-4o family ─────────────────────────────────────────────────
     ("gpt-4o-mini", p(0.15, 0.075, 0.60)),
     ("gpt-4o", p(2.50, 1.25, 10.0)),
     // ── o-series reasoning models ─────────────────────────────────────
-    ("o4-mini", p(1.10, 0.275, 4.40)),
-    ("o3-mini", p(1.10, 0.55, 4.40)),
+    ("o3-pro", p(20.0, 20.0, 80.0)),
     ("o3", p(2.0, 0.50, 8.0)),
-    ("o1-mini", p(1.10, 0.55, 4.40)),
-    ("o1-pro", p(150.0, 150.0, 600.0)),
-    ("o1", p(15.0, 7.50, 60.0)),
 ];
 
 /// Whether `model` belongs to the family named by `prefix`. Matches the exact
@@ -192,8 +198,7 @@ mod tests {
         assert_eq!(rate("gpt-4o").input_per_1m, 2.50);
         assert_eq!(rate("gpt-4o-mini").input_per_1m, 0.15);
         assert_eq!(rate("o3").output_per_1m, 8.0);
-        assert_eq!(rate("o3-mini").output_per_1m, 4.40);
-        assert_eq!(rate("o4-mini").output_per_1m, 4.40);
+        assert_eq!(rate("o3-pro").output_per_1m, 80.0);
     }
 
     #[test]
@@ -256,15 +261,17 @@ mod tests {
 
     #[test]
     fn unrecognized_minor_versions_do_not_inherit_bare_gpt5_price() {
-        // The bug this guards: `starts_with("gpt-5")` would price gpt-5.1/5.2/5.3
+        // The bug this guards: `starts_with("gpt-5")` would price gpt-5.3/5.9
         // at gpt-5's $1.25/$10. Without explicit entries they must resolve to
         // None (no fabricated/too-cheap cost), never to bare gpt-5.
-        let gpt5 = price_for_model("gpt-5").unwrap();
-        for v in ["gpt-5.1", "gpt-5.2", "gpt-5.3", "gpt-5.1-mini", "gpt-5.9"] {
+        for v in ["gpt-5.3", "gpt-5.3-codex", "gpt-5.9"] {
             let p = price_for_model(v);
-            assert!(p.is_none() || p != Some(gpt5), "{v} must not inherit bare gpt-5 pricing");
             assert!(p.is_none(), "{v} has no confirmed price → expected None, got {:?}", p);
         }
+        // gpt-5.1 and gpt-5.2 have rows of their own (verified 2026-11-25).
+        assert_eq!(price_for_model("gpt-5.1"), Some(p(1.25, 0.125, 10.0)));
+        assert_eq!(price_for_model("gpt-5.2"), Some(p(1.75, 0.175, 14.0)));
+        assert_eq!(price_for_model("gpt-5.2-pro").unwrap().output_per_1m, 168.0);
         // Sanity: the families we DO know still resolve correctly across the dot.
         assert_eq!(price_for_model("gpt-5.4").unwrap().output_per_1m, 15.0);
         assert_eq!(price_for_model("gpt-5.5").unwrap().output_per_1m, 30.0);
@@ -310,7 +317,13 @@ mod tests {
         assert_ne!(rate("gpt-6.1-sol"), rate("gpt-6-sol"));
         assert_eq!(price_for_model("gpt-6.1-terra-2026-10-26"), price_for_model("gpt-6.1-terra"));
         assert_eq!(price_for_model("gpt-6-astra-law"), price_for_model("gpt-6-astra"));
-        assert!(price_for_model("gpt-6.2-sol").is_none());
+        // gpt-6.2 (verified 2026-11-25) has its own rows; 6.3 has none yet.
+        assert_eq!(rate("gpt-6.2-astra"), lc(8.0, 0.40, 40.0));
+        assert_eq!(rate("gpt-6.2-sol"), lc(2.0, 0.10, 10.0));
+        assert_ne!(rate("gpt-6.2-astra"), rate("gpt-6-astra"));
+        assert!(price_for_model("gpt-6.3-sol").is_none());
+        // gpt-5.4 carries the long-context surcharge; its mini does not.
+        assert!(rate("gpt-5.4").long_context && !rate("gpt-5.4-mini").long_context);
     }
 
     #[test]

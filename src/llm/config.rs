@@ -37,7 +37,8 @@ impl Default for GeminiConfig {
     fn default() -> Self {
         Self {
             api_key: None,
-            chat_model: GeminiModel::Gemini3_8Flash.canonical_slug().to_string(),
+            // Fast general-purpose frontier model, on both Free and Paid tiers
+            chat_model: GeminiModel::Gemini4Hydrogen.canonical_slug().to_string(),
             summary_model: GeminiModel::Gemini3_8Flash.canonical_slug().to_string(),
             thinking_enabled: false,
             thinking_level: default_thinking_level(),
@@ -63,8 +64,8 @@ pub fn default_model_slots() -> Vec<String> {
     // Slot 0 is the default chat model. Models with a free tier come first;
     // the paid-only Gemini 4 models follow.
     let mut slots: Vec<String> = [
-        Gemini3_8Flash,
         Gemini4Hydrogen,
+        Gemini3_8Flash,
         Gemini3_6Flash,
         Gemini3_5FlashLite,
         Gemini3_1ProPreview,
@@ -93,7 +94,7 @@ pub fn default_claude_model_slots() -> Vec<String> {
         ClaudeModel::DEFAULT_CHAT_SLUG.to_string(),
         ClaudeModel::Sonnet5_5.canonical_slug().to_string(),
         ClaudeModel::Haiku5_5.canonical_slug().to_string(),
-        ClaudeModel::Fable5_1.canonical_slug().to_string(),
+        ClaudeModel::Fable5_2.canonical_slug().to_string(),
     ];
     slots.resize(10, String::new());
     slots
@@ -474,13 +475,13 @@ mod tests {
     fn test_default_model_slots_has_gemini_slugs() {
         let slots = default_model_slots();
         assert_eq!(slots.len(), 10);
-        // First 8 should be non-empty Gemini slugs, latest-gen Flash first
-        assert_eq!(slots[0], "gemini-3.8-flash");
+        // First 8 should be non-empty Gemini slugs, default chat model first
+        assert_eq!(slots[0], "gemini-4-hydrogen");
         assert_eq!(slots[0], GeminiConfig::default().chat_model);
         for i in 0..8 {
             assert!(slots[i].contains("gemini"), "Slot {} should be a Gemini model", i);
         }
-        assert_eq!(slots[1], "gemini-4-hydrogen");
+        assert_eq!(slots[1], "gemini-3.8-flash");
         assert_eq!(slots[5..8], ["gemini-4-argon", "gemini-4-carbon", "gemini-4-neon"]);
         // Nothing Google has shut down or deprecated is offered by default.
         for gone in ["gemini-3.7-flash", "gemini-3.5-flash", "gemini-2.5-flash"] {
@@ -504,8 +505,8 @@ mod tests {
     #[test]
     fn test_gemini_config_defaults() {
         let config = GeminiConfig::default();
-        assert!(!config.chat_model.is_empty());
-        assert!(!config.summary_model.is_empty());
+        assert_eq!(config.chat_model, "gemini-4-hydrogen");
+        assert_eq!(config.summary_model, "gemini-3.8-flash");
         assert!(!config.thinking_enabled);
         assert_eq!(config.thinking_level, "high");
         assert!(config.api_key.is_none());

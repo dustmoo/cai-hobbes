@@ -1196,7 +1196,7 @@ mod tests {
         let names: Vec<&str> = groups.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["Claude", "Local"]);
         let labels: Vec<&str> = groups[0].1.iter().map(|(_, l)| l.as_str()).collect();
-        assert_eq!(labels, ["Fable 5.1", "Haiku 5.5", "Opus 5.5", "Sonnet 5.5"]);
+        assert_eq!(labels, ["Fable 5.2", "Haiku 5.5", "Opus 5.5", "Sonnet 5.5"]);
     }
 
     #[test]
