@@ -1,3 +1,41 @@
+# Hobbes v0.14.4 — Hobbes knows the tab you're in
+
+Hobbes can now see which tab you're working in and pass a message into it for you, by typing or by voice. This version also adds the newest Claude and GPT models and corrects several costs. If you are coming from v0.13, everything below is new.
+
+## ✨ New in v0.14.4
+
+- **Hobbes knows your current tab.** The Hobbes tab is told which tab you were last working in: its title, project, whether it's busy, and how recently it was in front. Say "this tab" by voice or in the Hobbes tab and it knows which one you mean. You can stop it sharing the title in Settings → Hobbes.
+- **Send a message into a tab.** Ask Hobbes to "tell this tab to rerun the tests" and it passes your request into that tab and brings back the reply. It only does this when you ask, never on Heartbeat or timer turns, and only into tabs you have open. Turn it off in Settings → Hobbes.
+- **Claude Fable 5.2 and GPT-6.2.** Fable 5.2 is in the default Claude slots for new connectors; on an existing one, type `claude-fable-5-2` into a slot. GPT-6.2 Astra and Sol now show their cost.
+- **Gemini 4 Hydrogen is the default** for new Gemini connectors. It works on Google's free tier.
+- **"Thinking off" means off for Gemini.** With thinking turned off, Hobbes now asks Gemini 3 and 4 for their lowest thinking level. Before, they stayed at their default, which was slower and cost more.
+
+## 🐛 Fixed in v0.14.4
+
+- **Gemini costs include thinking.** Google bills thinking tokens as output, and Hobbes was leaving them out, so Gemini turns showed less than they cost.
+- **Claude Sonnet 5.5 cached input was shown at double its price.** It is $0.10 per million tokens.
+- **No more guessed prices.** A Gemini model Hobbes has no price for now shows no cost instead of a made-up low one.
+- **More OpenAI models show a cost:** GPT-5.2, GPT-5.2 Pro, GPT-5.1 and o3-pro. GPT-5.4 now includes the surcharge on very long prompts.
+- **Claude Sonnet 4.5 is gone from the model list.** Anthropic has retired it. Chats that used it keep their history and costs.
+
+## 🛡️ Security in v0.14.4
+
+- Updated the HTML sanitizer, the URL parser and the signature library to versions that fix published advisories.
+
+## ✨ New in v0.14
+
+- **Talk to Hobbes.** Tap the voice hotkey to talk hands-free, or hold it to push-to-talk. Hobbes answers out loud, you can interrupt it, and it hands real work to its full chat and tells you the result when it's ready. Free with a Gemini API key.
+- **The Fleet is free.** Watch your Claude Code sessions from Settings → Fleet → Connect Claude Code.
+- **One Hobbes tab.** Heartbeat, voice and your own messages share one chat, marked with the pixel tiger. It can read your other tabs when you ask.
+- **Every tab can use all your Composio profiles.** Hobbes asks before content read in one profile is sent or written into another.
+- **Safer unattended and spoken work.** On voice turns and turns nobody is watching, Hobbes holds commands that would delete, overwrite or force-push, and shows why.
+- **Heartbeat on your schedule.** Set workdays, briefing times and days off.
+- **Gemini 4.** Carbon, Neon and Hydrogen, each with a 1M-token context.
+- **Keychain secrets for MCP servers.** Write `${keychain:NAME}` in a server's config and keep the value in your keychain.
+- **A backup before each upgrade.** The first launch of a new version copies your chat database before changing anything.
+
+The full v0.14.0 list is in the [v0.14.0 release](https://github.com/dustmoo/cai-hobbes/releases/tag/v0.14.0).
+
 # Hobbes v0.14.3 — Gemini 4 Neon and Hydrogen, keychain secrets for MCP servers
 
 Two new Gemini 4 models, a way to keep API keys out of your MCP server config, and fixes to voice and dispatched tabs. If you are coming from v0.13, everything below is new.
