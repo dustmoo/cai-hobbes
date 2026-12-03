@@ -564,13 +564,16 @@ pub fn realtime_for(settings: &crate::settings::Settings) -> Result<(Box<dyn Rea
         return Err(format!("The voice profile \"{}\" has no API key.", conn.name));
     };
     let vp = conn.voice.clone().unwrap_or_default();
-    let model = if vp.model.trim().is_empty() {
-        crate::settings::default_realtime_model(conn.provider()).unwrap_or_default().to_string()
-    } else {
+    let chosen = !vp.model.trim().is_empty();
+    let model = if chosen {
         vp.model.trim().to_string()
+    } else {
+        crate::settings::default_realtime_model(conn.provider()).unwrap_or_default().to_string()
     };
     let setup = RealtimeSetup {
         model,
+        // Gemini 4 Live is new: a key it isn't open to yet keeps working.
+        fallback_model: (!chosen).then(|| crate::voice::gemini_live::GEMINI_3_8_LIVE.to_string()),
         system_instruction: String::new(), // filled once the session is known
         voice_name: vp.voice_name.filter(|v| !v.trim().is_empty()),
         language: vp.language.filter(|v| !v.trim().is_empty()),

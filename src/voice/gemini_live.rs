@@ -27,6 +27,13 @@ use crate::log_utils::{net_err, redact_url, truncate_for_log};
 
 const WS_BASE: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 const MODELS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000";
+const VOICES_URL: &str = "https://generativelanguage.googleapis.com/v1beta/voices";
+/// Pages of the voice catalogue read at most (1000 voices a page).
+const MAX_VOICE_PAGES: usize = 5;
+/// Gemini 4 Live: the default realtime model (launched 2026-12-02).
+pub const GEMINI_4_LIVE: &str = "gemini-4-live";
+/// The model before it, used when a key can't open Gemini 4 Live yet.
+pub const GEMINI_3_8_LIVE: &str = "gemini-3.8-live";
 const SETUP_TIMEOUT: Duration = Duration::from_secs(15);
 const BACKOFFS_MS: [u64; 3] = [500, 1000, 2000];
 /// Wait before retrying when the server still holds the old session.
@@ -84,6 +91,96 @@ pub async fn list_live_models(api_key: &str) -> Result<Vec<String>, String> {
         }
     }
     Ok(out)
+}
+
+/// One voice from Google's catalogue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogVoice {
+    /// What goes in the setup's voice name ("Puck", "Charon", ...).
+    pub name: String,
+    /// A short description for the picker (may be empty).
+    pub detail: String,
+}
+
+/// Google's prebuilt voices for this key (Gemini 4 Live has over 2,000).
+pub async fn list_voices(api_key: &str) -> Result<Vec<CatalogVoice>, String> {
+    let client = reqwest::Client::new();
+    let mut out: Vec<CatalogVoice> = Vec::new();
+    let mut page: Option<String> = None;
+    for _ in 0..MAX_VOICE_PAGES {
+        let mut req = client
+            .get(VOICES_URL)
+            .header("x-goog-api-key", api_key)
+            .query(&[("type", "prebuilt"), ("page_size", "1000")]);
+        if let Some(t) = &page {
+            req = req.query(&[("page_token", t.as_str())]);
+        }
+        let resp = req.send().await.map_err(net_err)?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format!("voice list failed: HTTP {status}"));
+        }
+        let body: Value = resp.json().await.map_err(net_err)?;
+        let (voices, next) = voices_from_page(&body);
+        for v in voices {
+            if !out.iter().any(|o| o.name.eq_ignore_ascii_case(&v.name)) {
+                out.push(v);
+            }
+        }
+        match next {
+            Some(t) => page = Some(t),
+            None => break,
+        }
+    }
+    Ok(out)
+}
+
+/// A string field under either of its spellings (the reference documents
+/// snake_case; JSON from Google is usually camelCase).
+fn str_field<'a>(v: &'a Value, snake: &str, camel: &str) -> Option<&'a str> {
+    v.get(camel)
+        .or_else(|| v.get(snake))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// The prebuilt voices on one page of the catalogue, and the next page's
+/// token. Entries without an id, and voices that aren't prebuilt, are skipped.
+fn voices_from_page(body: &Value) -> (Vec<CatalogVoice>, Option<String>) {
+    let voices = body
+        .get("voices")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter(|v| {
+                    v.get("type")
+                        .and_then(Value::as_str)
+                        .is_none_or(|t| t.to_ascii_lowercase().contains("prebuilt"))
+                })
+                .filter_map(|v| {
+                    let id = str_field(v, "id", "id").or_else(|| str_field(v, "display_name", "displayName"))?;
+                    let name = id.strip_prefix("voices/").unwrap_or(id).to_string();
+                    let detail = match str_field(v, "description", "description") {
+                        Some(d) => d.to_string(),
+                        None => [
+                            str_field(v, "persona", "persona"),
+                            str_field(v, "gender", "gender"),
+                            str_field(v, "accent", "accent"),
+                            str_field(v, "language_code", "languageCode"),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    };
+                    Some(CatalogVoice { name, detail })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let next = str_field(body, "next_page_token", "nextPageToken").map(str::to_string);
+    (voices, next)
 }
 
 fn live_models_from_page(body: &Value) -> Vec<String> {
@@ -308,6 +405,10 @@ pub fn parse_server_message(text: &str) -> ParsedServerMessage {
         let mut audio = Vec::new();
         if let Some(parts) = sc.pointer("/modelTurn/parts").and_then(Value::as_array) {
             for p in parts {
+                // A thinking part is never speech.
+                if p.get("thought").and_then(Value::as_bool) == Some(true) {
+                    continue;
+                }
                 let Some(inline) = p.get("inlineData") else { continue };
                 let (Some(mime), Some(data)) = (
                     inline.get("mimeType").and_then(Value::as_str),
@@ -490,6 +591,21 @@ async fn open(
     }
 }
 
+/// The server refused the model itself (unknown, or not open to this key),
+/// as opposed to the key, the network or a setup field.
+fn is_model_unavailable_error(e: &str) -> bool {
+    let l = e.to_lowercase();
+    l.contains("model")
+        && (l.contains("not found")
+            || l.contains("not supported")
+            || l.contains("unsupported")
+            || l.contains("not available")
+            || l.contains("unavailable")
+            || l.contains("does not exist")
+            || l.contains("not allowed")
+            || l.contains("permission"))
+}
+
 fn is_modalities_error(e: &str) -> bool {
     let l = e.to_lowercase();
     l.contains("responsemodalities") || l.contains("response_modalities")
@@ -497,24 +613,39 @@ fn is_modalities_error(e: &str) -> bool {
 
 #[async_trait]
 impl RealtimeVoice for GeminiLive {
-    async fn connect(&self, setup: RealtimeSetup) -> Result<RealtimeSession, String> {
+    async fn connect(&self, mut setup: RealtimeSetup) -> Result<RealtimeSession, String> {
         tracing::debug!("voice: gemini live connecting to {}", redact_url(WS_BASE));
         let mut top_level = false;
-        let ws = match open(&self.api_key, &setup, None, false).await {
-            Ok(ws) => ws,
-            Err(e) if is_modalities_error(&e) => {
-                let ws = open(&self.api_key, &setup, None, true).await?;
-                tracing::warn!("voice: gemini live: responseModalities accepted only at top level of setup (generationConfig placement was rejected)");
-                top_level = true;
-                ws
+        let mut fell_back: Option<String> = None;
+        let ws = loop {
+            match open(&self.api_key, &setup, None, top_level).await {
+                Ok(ws) => break ws,
+                Err(e) if !top_level && is_modalities_error(&e) => {
+                    tracing::warn!("voice: gemini live: responseModalities accepted only at top level of setup (generationConfig placement was rejected)");
+                    top_level = true;
+                }
+                Err(e) if is_model_unavailable_error(&e) && setup.fallback_model.is_some() => {
+                    let next = setup.fallback_model.take().unwrap_or_default();
+                    tracing::warn!(
+                        "voice: gemini live: {} was refused ({}); using {next}",
+                        setup.model,
+                        truncate_for_log(&e, 200)
+                    );
+                    fell_back = Some(format!("{} isn't available on this key yet; using {next}.", setup.model));
+                    setup.model = next;
+                    top_level = false;
+                }
+                Err(e) => return Err(e),
             }
-            Err(e) => return Err(e),
         };
         tracing::info!("voice: gemini live connected (model {})", setup.model);
 
         let (ctl_tx, ctl_rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = mpsc::unbounded_channel();
         let _ = ev_tx.send(RealtimeEvent::Ready);
+        if let Some(note) = fell_back {
+            let _ = ev_tx.send(RealtimeEvent::Warning(note));
+        }
         let key = self.api_key.clone();
         tokio::spawn(async move {
             let reason = pump(ws, key, setup, top_level, ctl_rx, &ev_tx).await;
@@ -1037,6 +1168,46 @@ mod tests {
     }
 
     #[test]
+    fn voices_page_reads_either_spelling_and_skips_what_it_cannot_use() {
+        let body = json!({"voices": [
+            {"id": "Puck", "type": "prebuilt", "description": "Upbeat"},
+            {"id": "voices/Vela", "type": "PREBUILT", "gender": "female", "languageCode": "en-GB"},
+            {"display_name": "Orion", "language_code": "en-US", "accent": "Texan"},
+            {"id": "voice_abc123", "type": "replicated"},
+            {"description": "no id"},
+            "junk"
+        ], "nextPageToken": "p2"});
+        let (v, next) = voices_from_page(&body);
+        let names: Vec<_> = v.iter().map(|x| (x.name.as_str(), x.detail.as_str())).collect();
+        assert_eq!(names, vec![("Puck", "Upbeat"), ("Vela", "female, en-GB"), ("Orion", "Texan, en-US")]);
+        assert_eq!(next.as_deref(), Some("p2"));
+        assert_eq!(voices_from_page(&json!({"next_page_token": "x"})), (vec![], Some("x".into())));
+        assert_eq!(voices_from_page(&json!([])), (vec![], None));
+    }
+
+    #[test]
+    fn only_a_refused_model_counts_as_unavailable() {
+        assert!(is_model_unavailable_error("server closed during setup: models/gemini-4-live is not found for API version v1beta, or is not supported for bidiGenerateContent"));
+        assert!(is_model_unavailable_error("server error during setup: Model not available for this project"));
+        assert!(!is_model_unavailable_error("server closed during setup: API key not valid"));
+        assert!(!is_model_unavailable_error("connect failed: dns error"));
+        assert!(!is_model_unavailable_error("timed out waiting for setupComplete"));
+    }
+
+    #[test]
+    fn a_thinking_part_is_not_played() {
+        let p = parse_server_message(&json!({"serverContent": {"modelTurn": {"parts": [
+            {"thought": true, "inlineData": {"mimeType": "audio/pcm;rate=24000", "data": encode_pcm(&[1, 2])}},
+            {"thought": true, "text": "planning"},
+            {"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": encode_pcm(&[3])}}
+        ]}, "turnComplete": true, "interactionStatus": "IDLE"}}).to_string());
+        assert_eq!(p.events, vec![
+            RealtimeEvent::Audio { pcm: vec![3], sample_rate: 24_000 },
+            RealtimeEvent::TurnComplete,
+        ]);
+    }
+
+    #[test]
     fn models_filter() {
         let body = json!({"models": [
             {"name": "models/a", "supportedGenerationMethods": ["generateContent"]},
@@ -1106,10 +1277,11 @@ mod tests {
         let key = std::env::var("GEMINI_API_KEY").expect("set GEMINI_API_KEY");
         let models = list_live_models(&key).await.expect("models.list");
         println!("live models: {models:?}");
-        let model = std::env::var("GEMINI_LIVE_MODEL").unwrap_or_else(|_| "gemini-3.8-live".into());
+        let model = std::env::var("GEMINI_LIVE_MODEL").unwrap_or_else(|_| GEMINI_4_LIVE.into());
         let setup = RealtimeSetup {
             model,
             system_instruction: "You are a test. When asked for the weather, call get_weather; otherwise answer in one short sentence.".into(),
+            fallback_model: None,
             voice_name: Some("Kore".into()),
             language: None,
             tools: vec![ToolDecl {
@@ -1168,7 +1340,7 @@ mod tests {
     #[ignore]
     async fn gemini_live_brain_handoff() {
         let key = std::env::var("GEMINI_API_KEY").expect("set GEMINI_API_KEY");
-        let model = std::env::var("GEMINI_LIVE_MODEL").unwrap_or_else(|_| "gemini-3.8-live".into());
+        let model = std::env::var("GEMINI_LIVE_MODEL").unwrap_or_else(|_| GEMINI_4_LIVE.into());
         let setup = RealtimeSetup { model, ..Default::default() };
         let h = crate::voice::probe::brain_handoff_round_trip(&GeminiLive::new(key), setup).await.expect("handoff");
         println!("{h:?}");
@@ -1183,7 +1355,7 @@ mod tests {
     #[ignore]
     async fn gemini_live_speech_round_trip() {
         let key = std::env::var("GEMINI_API_KEY").expect("set GEMINI_API_KEY");
-        let model = std::env::var("GEMINI_LIVE_MODEL").unwrap_or_else(|_| "gemini-3.8-live".into());
+        let model = std::env::var("GEMINI_LIVE_MODEL").unwrap_or_else(|_| GEMINI_4_LIVE.into());
         let speech = crate::voice::probe::synth_speech(crate::voice::probe::TEST_QUESTION).expect("say");
         let setup = RealtimeSetup {
             model,

@@ -44,8 +44,12 @@ pub enum Scheduling {
 /// Everything a provider needs to open a session.
 #[derive(Clone, Debug, Default)]
 pub struct RealtimeSetup {
-    /// Provider model id, e.g. `gemini-3.8-live` (no `models/` prefix).
+    /// Provider model id, e.g. `gemini-4-live` (no `models/` prefix).
     pub model: String,
+    /// A model to open instead when the provider refuses `model` itself
+    /// (not yet open to this key). Set only when `model` was Hobbes'
+    /// default, never when the person chose it.
+    pub fallback_model: Option<String>,
     pub system_instruction: String,
     /// Provider voice name (Gemini: "Kore", "Puck", ...). `None` = provider default.
     pub voice_name: Option<String>,

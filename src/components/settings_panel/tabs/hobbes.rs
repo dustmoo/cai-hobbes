@@ -12,8 +12,9 @@ use crate::voice::audio::{MicPermission, OutputKind, VoiceEcho};
 use dioxus::prelude::*;
 use dioxus_free_icons::{icons::fi_icons, Icon};
 
-/// Gemini Live's prebuilt voices with Google's one-word style for each
-/// (Vertex AI "Configure language and voice", 30 voices).
+/// Gemini Live's 30 curated voices with Google's one-word style for each
+/// (Vertex AI "Configure language and voice"). Gemini 4 Live has a far
+/// larger catalogue, loaded on request ([`shown_voices`]).
 const GEMINI_VOICES: &[(&str, &str)] = &[
     ("Zephyr", "Bright"),
     ("Puck", "Upbeat"),
@@ -56,6 +57,26 @@ fn filter_voices(filter: &str) -> Vec<(&'static str, &'static str)> {
         .copied()
         .filter(|(name, style)| f.is_empty() || name.to_lowercase().contains(&f) || style.to_lowercase().contains(&f))
         .collect()
+}
+
+/// Catalogue voices shown at once: the rest are reached by filtering.
+const MAX_CATALOG_SHOWN: usize = 60;
+
+/// The picker's chips: the curated voices matching `filter`, then matching
+/// voices from the loaded catalogue (those not already listed, capped).
+/// The second value is how many catalogue matches were left out.
+fn shown_voices(filter: &str, catalog: &[crate::voice::gemini_live::CatalogVoice]) -> (Vec<(String, String)>, usize) {
+    let f = filter.trim().to_lowercase();
+    let mut out: Vec<(String, String)> =
+        filter_voices(filter).into_iter().map(|(n, s)| (n.to_string(), s.to_string())).collect();
+    let extra: Vec<_> = catalog
+        .iter()
+        .filter(|v| voice_style(&v.name).is_none())
+        .filter(|v| f.is_empty() || v.name.to_lowercase().contains(&f) || v.detail.to_lowercase().contains(&f))
+        .collect();
+    let hidden = extra.len().saturating_sub(MAX_CATALOG_SHOWN);
+    out.extend(extra.into_iter().take(MAX_CATALOG_SHOWN).map(|v| (v.name.clone(), v.detail.clone())));
+    (out, hidden)
 }
 
 /// A voice's style, when it is one of Gemini's.
@@ -255,7 +276,11 @@ fn VoiceCard(ctx: SettingsCtx) -> Element {
     // The voice whose sample is being fetched or played, and the last
     // sample problem (shown under the list). `sample_playing` flips once
     // the clip is in hand: a spinner while connecting, a speaker while it plays.
-    let mut sampling = use_signal(|| None::<&'static str>);
+    let mut sampling = use_signal(|| None::<String>);
+    // Google's wider voice catalogue, once loaded.
+    let mut catalog = use_signal(Vec::<crate::voice::gemini_live::CatalogVoice>::new);
+    let mut catalog_loading = use_signal(|| false);
+    let mut catalog_note = use_signal(|| None::<String>);
     let mut sample_playing = use_signal(|| false);
     let mut sample_note = use_signal(|| None::<String>);
     let mut live_models = use_signal(Vec::<String>::new);
@@ -360,8 +385,8 @@ fn VoiceCard(ctx: SettingsCtx) -> Element {
                         }
                         if let Some((cid, vp, default_model, api_key)) = model_section {
                             {
-                                let (model_id, load_id, sel_id, lang_id) =
-                                    (cid.clone(), cid.clone(), cid.clone(), cid.clone());
+                                let (model_id, load_id, sel_id, lang_id, voices_id) =
+                                    (cid.clone(), cid.clone(), cid.clone(), cid.clone(), cid.clone());
                                 rsx! {
                                     div {
                                         label { class: "block text-sm font-medium text-fg-muted mb-1", "Realtime model" }
@@ -419,27 +444,58 @@ fn VoiceCard(ctx: SettingsCtx) -> Element {
                                                 Some(style) => format!("{current} · {style}"),
                                                 None => current.clone(),
                                             };
-                                            let matches = filter_voices(&voice_filter.read());
+                                            let (matches, hidden) = shown_voices(&voice_filter.read(), &catalog.read());
+                                            let no_key = api_key.trim().is_empty();
                                             rsx! {
                                                 div {
                                                     class: "flex items-center gap-2 mb-1",
                                                     label { class: "text-sm font-medium text-fg-muted", "Voice" }
                                                     span { class: PILL, "{current_label}" }
                                                 }
-                                                input {
-                                                    class: "block w-full px-3 py-2 bg-input border border-subtle rounded-md text-sm",
-                                                    placeholder: "Filter by name or style: warm, firm, bright…",
-                                                    value: "{voice_filter}",
-                                                    oninput: move |e| voice_filter.set(e.value()),
+                                                div {
+                                                    class: "flex gap-2",
+                                                    input {
+                                                        class: "flex-1 min-w-0 px-3 py-2 bg-input border border-subtle rounded-md text-sm",
+                                                        placeholder: "Filter by name or style: warm, firm, bright…",
+                                                        value: "{voice_filter}",
+                                                        oninput: move |e| voice_filter.set(e.value()),
+                                                    }
+                                                    button {
+                                                        class: "px-3 py-2 rounded-md text-xs bg-input text-fg-muted hover:text-fg border border-subtle shrink-0",
+                                                        disabled: *catalog_loading.read() || no_key,
+                                                        title: if no_key { "Enter this connector's API key first" } else { "Load Google's full voice list (Gemini 4 Live)" },
+                                                        onclick: move |_| {
+                                                            let key = local_settings
+                                                                .read()
+                                                                .connector_by_id(&voices_id)
+                                                                .and_then(|c| c.config.api_key().cloned())
+                                                                .unwrap_or_default();
+                                                            catalog_loading.set(true);
+                                                            catalog_note.set(None);
+                                                            spawn(async move {
+                                                                match crate::voice::gemini_live::list_voices(&key).await {
+                                                                    Ok(list) if list.is_empty() => catalog_note.set(Some("Google returned no voices for this key.".into())),
+                                                                    Ok(list) => catalog.set(list),
+                                                                    Err(e) => catalog_note.set(Some(e)),
+                                                                }
+                                                                catalog_loading.set(false);
+                                                            });
+                                                        },
+                                                        if *catalog_loading.read() { "Loading..." } else { "More voices" }
+                                                    }
+                                                }
+                                                if let Some(n) = catalog_note.read().clone() {
+                                                    p { class: "text-xs text-red-400 mt-1", "{n}" }
                                                 }
                                                 div {
                                                     class: "flex flex-wrap gap-1.5 mt-2",
-                                                    for (name, style) in matches.iter().copied() {
+                                                    for (name, style) in matches.iter().cloned() {
                                                         {
                                                             let pick_id = sel_id.clone();
                                                             let on = name.eq_ignore_ascii_case(&current);
                                                             let busy = sampling.read().is_some() || crate::voice::controller::is_live();
-                                                            let this_one = *sampling.read() == Some(name);
+                                                            let this_one = sampling.read().as_deref() == Some(name.as_str());
+                                                            let (pick_name, hear_name) = (name.clone(), name.clone());
                                                             rsx! {
                                                                 div {
                                                                     key: "{name}",
@@ -453,11 +509,13 @@ fn VoiceCard(ctx: SettingsCtx) -> Element {
                                                                         title: "Use {name}",
                                                                         onclick: move |_| {
                                                                             if let Some(c) = local_settings.write().connector_by_id_mut(&pick_id) {
-                                                                                c.voice.get_or_insert_with(VoiceProfile::default).voice_name = Some(name.to_string());
+                                                                                c.voice.get_or_insert_with(VoiceProfile::default).voice_name = Some(pick_name.clone());
                                                                             }
                                                                         },
                                                                         "{name} "
-                                                                        span { class: "text-fg-muted", "· {style}" }
+                                                                        if !style.is_empty() {
+                                                                            span { class: "text-fg-muted", "· {style}" }
+                                                                        }
                                                                     }
                                                                     button {
                                                                         class: "pl-1 pr-2 py-1 text-fg-muted hover:text-fg disabled:opacity-50",
@@ -466,14 +524,15 @@ fn VoiceCard(ctx: SettingsCtx) -> Element {
                                                                         disabled: busy,
                                                                         onclick: move |_| {
                                                                             let built = crate::voice::controller::realtime_for(&local_settings.read());
-                                                                            sampling.set(Some(name));
+                                                                            let name = hear_name.clone();
+                                                                            sampling.set(Some(name.clone()));
                                                                             sample_playing.set(false);
                                                                             sample_note.set(None);
                                                                             spawn(async move {
                                                                                 let r = match built {
                                                                                     Err(e) => Err(e),
                                                                                     Ok((provider, setup)) => {
-                                                                                        match crate::voice::probe::voice_sample(provider.as_ref(), setup, name).await {
+                                                                                        match crate::voice::probe::voice_sample(provider.as_ref(), setup, &name).await {
                                                                                             Err(e) => Err(format!("Couldn't get a sample of {name}: {e}")),
                                                                                             Ok((pcm, rate)) => {
                                                                                                 sample_playing.set(true);
@@ -507,6 +566,9 @@ fn VoiceCard(ctx: SettingsCtx) -> Element {
                                                     }
                                                     if matches.is_empty() {
                                                         span { class: "text-xs text-fg-muted", "No voice matches." }
+                                                    }
+                                                    if hidden > 0 {
+                                                        span { class: "text-xs text-fg-muted self-center", "and {hidden} more: filter to narrow" }
                                                     }
                                                 }
                                                 p { class: "text-xs text-fg-muted mt-1", "▶ plays a one-sentence sample through your speakers (one short call to the voice model; replays are free)." }
@@ -1117,6 +1179,15 @@ mod voice_list_tests {
     #[test]
     fn the_voice_filter_matches_name_or_style() {
         assert_eq!(filter_voices("").len(), 30);
+        let cat: Vec<_> = (0..70)
+            .map(|i| crate::voice::gemini_live::CatalogVoice { name: format!("Vela{i}"), detail: "calm narrator".into() })
+            .chain([crate::voice::gemini_live::CatalogVoice { name: "kore".into(), detail: "dup".into() }])
+            .collect();
+        let (all, hidden) = shown_voices("", &cat);
+        assert_eq!((all.len(), hidden), (30 + MAX_CATALOG_SHOWN, 10));
+        let (calm, hidden) = shown_voices("vela6", &cat);
+        assert_eq!((calm.len(), hidden), (11, 0));
+        assert_eq!(shown_voices("kore", &cat).0, vec![("Kore".to_string(), "Firm".to_string())]);
         assert_eq!(filter_voices("warm"), vec![("Sulafat", "Warm")]);
         let firm: Vec<_> = filter_voices("FIRM").into_iter().map(|(n, _)| n).collect();
         assert_eq!(firm, vec!["Kore", "Orus", "Alnilam"]);

@@ -8,6 +8,8 @@ Hobbes can now see which tab you're working in and pass a message into it for yo
 - **Send a message into a tab.** Ask Hobbes to "tell this tab to rerun the tests" and it passes your request into that tab and brings back the reply. It only does this when you ask, never on Heartbeat or timer turns, and only into tabs you have open. Turn it off in Settings → Hobbes.
 - **Claude Fable 5.2 and GPT-6.2.** Fable 5.2 is in the default Claude slots for new connectors; on an existing one, type `claude-fable-5-2` into a slot. GPT-6.2 Astra and Sol now show their cost.
 - **Gemini 4 Hydrogen is the default** for new Gemini connectors. It works on Google's free tier.
+- **Voice runs on Gemini 4 Live.** Google's new voice model answers noticeably faster and is now the default for voice. If your key can't open it yet, Hobbes uses Gemini 3.8 Live as before. A model you typed yourself in Settings → Hobbes → Voice is left alone.
+- **Many more voices.** "More voices" in Settings → Hobbes → Voice loads Google's full voice list, which you can filter and sample like the built-in thirty.
 - **"Thinking off" means off for Gemini.** With thinking turned off, Hobbes now asks Gemini 3 and 4 for their lowest thinking level. Before, they stayed at their default, which was slower and cost more.
 
 ## 🐛 Fixed in v0.14.4
@@ -20,6 +22,7 @@ Hobbes can now see which tab you're working in and pass a message into it for yo
 
 - **Fewer permission prompts on Heartbeat turns.** When Hobbes woke on its own, it asked before every Composio call made through the generic "execute tool" route, including plain reads such as fetching an email, and "Always allow" made no difference. Reads now run without asking; anything that sends, posts or changes something still asks.
 - **"Always allow" clears the other prompts it covers.** Ticking it on one prompt now also approves the matching calls already waiting in that chat, and a rule for a tool covers the same tool run through Composio's "execute tool" route.
+- **Planner rows fit a narrow planner.** The buttons that appear on hover no longer cover the title and project; "Hand to Hobbes" is now the tiger icon.
 - **The Gemini model list loads again** in Settings, and a Gemini 3 or 4 chat no longer gets stuck after switching providers mid-chat.
 
 ## 🛡️ Security in v0.14.4

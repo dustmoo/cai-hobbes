@@ -1090,7 +1090,7 @@ impl Default for ConnectorRoles {
 /// A profile's realtime voice settings.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct VoiceProfile {
-    /// Realtime model id (Gemini: `gemini-3.8-live`). Empty = provider default.
+    /// Realtime model id (Gemini: `gemini-4-live`). Empty = provider default.
     #[serde(default)]
     pub model: String,
     /// Provider voice name (Gemini: "Kore", "Puck", ...). `None` = default.
@@ -1211,7 +1211,7 @@ pub fn realtime_capable(instance: &ProviderInstance) -> bool {
 /// The realtime model a voice profile uses when none is set.
 pub fn default_realtime_model(provider: LlmProvider) -> Option<&'static str> {
     match provider {
-        LlmProvider::Gemini => Some("gemini-3.8-live"),
+        LlmProvider::Gemini => Some(crate::voice::gemini_live::GEMINI_4_LIVE),
         _ => None,
     }
 }
