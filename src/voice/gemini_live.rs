@@ -656,7 +656,10 @@ impl RealtimeVoice for GeminiLive {
                     setup.model = next;
                     top_level = false;
                 }
-                Err(e) => return Err(e),
+                Err(e) => {
+                    tracing::warn!("voice: gemini live: couldn't open {}: {}", setup.model, truncate_for_log(&e, 300));
+                    return Err(e);
+                }
             }
         };
         tracing::info!("voice: gemini live connected (model {})", setup.model);
