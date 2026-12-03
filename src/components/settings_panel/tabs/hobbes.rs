@@ -62,6 +62,7 @@ fn filter_voices(filter: &str) -> Vec<(&'static str, &'static str)> {
 /// The realtime model pull-down: the known models, the key's own list once
 /// loaded, and the saved one when it is neither (so it stays selectable).
 fn model_choices(current: &str, loaded: &[String]) -> Vec<String> {
+    let current = if crate::voice::gemini_live::is_model_id(current) { current } else { "" };
     let mut out: Vec<String> = crate::voice::gemini_live::KNOWN_LIVE_MODELS.iter().map(|m| m.to_string()).collect();
     for m in loaded.iter().map(String::as_str).chain([current]) {
         if !m.is_empty() && !out.iter().any(|o| o == m) {
@@ -410,10 +411,14 @@ fn VoiceCard(ctx: SettingsCtx) -> Element {
                                                 "aria-label": "Realtime model",
                                                 onchange: move |e| {
                                                     if let Some(c) = local_settings.write().connector_by_id_mut(&model_id) {
-                                                        c.voice.get_or_insert_with(VoiceProfile::default).model = e.value();
+                                                        // An empty option value is dropped and the label sent instead,
+                                                        // so the default has a marker of its own.
+                                                        let v = e.value();
+                                                        c.voice.get_or_insert_with(VoiceProfile::default).model =
+                                                            if crate::voice::gemini_live::is_model_id(&v) { v } else { String::new() };
                                                     }
                                                 },
-                                                option { value: "", selected: vp.model.trim().is_empty(), "Default ({default_model})" }
+                                                option { value: "default", selected: !crate::voice::gemini_live::is_model_id(&vp.model), "Default ({default_model})" }
                                                 for m in model_choices(vp.model.trim(), &live_models.read()) {
                                                     option { value: "{m}", selected: m == vp.model.trim(), "{m}" }
                                                 }
@@ -1208,6 +1213,7 @@ mod voice_list_tests {
             .chain([crate::voice::gemini_live::CatalogVoice { name: "kore".into(), detail: "dup".into() }])
             .collect();
         assert_eq!(model_choices("", &[]), vec!["gemini-4-live", "gemini-3.8-live"]);
+        assert_eq!(model_choices("Default (gemini-4-live)", &[]), vec!["gemini-4-live", "gemini-3.8-live"]);
         assert_eq!(
             model_choices("my-live", &["gemini-4-live".into(), "gemini-x-live".into()]),
             vec!["gemini-4-live", "gemini-3.8-live", "gemini-x-live", "my-live"]

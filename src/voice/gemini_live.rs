@@ -96,6 +96,15 @@ pub async fn list_live_models(api_key: &str) -> Result<Vec<String>, String> {
 /// The realtime models offered before the key's own list is loaded.
 pub const KNOWN_LIVE_MODELS: &[&str] = &[GEMINI_4_LIVE, GEMINI_3_8_LIVE];
 
+/// Whether `s` could be a model id: the pull-down's "default" marker, a
+/// label saved by mistake, or blank all mean "use the default".
+pub fn is_model_id(s: &str) -> bool {
+    let s = s.trim();
+    !s.is_empty()
+        && s != "default"
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '/'))
+}
+
 /// Whether a Live model holds a conversation. Translate and transcribe
 /// models open the same socket but only render the person's own speech.
 pub fn is_conversational(model: &str) -> bool {
@@ -1218,6 +1227,12 @@ mod tests {
             {"name": "models/gemini-4-live-translate", "supportedGenerationMethods": ["bidiGenerateContent"]}
         ]});
         assert_eq!(live_models_from_page(&page), vec!["gemini-4-live"]);
+    }
+
+    #[test]
+    fn a_label_or_marker_is_not_a_model_id() {
+        assert!(is_model_id("gemini-4-live") && is_model_id(" gemini-3.8-live "));
+        assert!(!is_model_id("") && !is_model_id("default") && !is_model_id("Default (gemini-4-live)"));
     }
 
     #[test]

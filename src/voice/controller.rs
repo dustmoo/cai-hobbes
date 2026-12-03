@@ -569,7 +569,7 @@ pub fn realtime_for(settings: &crate::settings::Settings) -> Result<(Box<dyn Rea
     if !conversational {
         tracing::warn!("voice: {} doesn't converse; using the default voice model", vp.model.trim());
     }
-    let chosen = !vp.model.trim().is_empty() && conversational;
+    let chosen = crate::voice::gemini_live::is_model_id(&vp.model) && conversational;
     let model = if chosen {
         vp.model.trim().to_string()
     } else {
