@@ -11,18 +11,66 @@ const CACHE_TTL: Duration = Duration::from_secs(300); // 5 minutes
 #[serde(rename_all = "camelCase")]
 pub struct GeminiModel {
     pub name: String,
+    #[serde(default, deserialize_with = "null_as_default")]
     pub display_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub description: String,
+    #[serde(default, deserialize_with = "null_as_default")]
     pub supported_generation_methods: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ModelsListResponse {
-    models: Vec<GeminiModel>,
-    #[serde(default)]
-    next_page_token: Option<String>,
+/// A field sent as `null` reads as its default, like a missing one.
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+impl GeminiModel {
+    /// Whether to offer the model for chat. An entry that lists its methods
+    /// must include `generateContent`; one that lists none (Google has
+    /// started returning such entries) is kept when it is a Gemini model.
+    fn offered_for_chat(&self) -> bool {
+        if self.supported_generation_methods.is_empty() {
+            return self.name.trim_start_matches("models/").starts_with("gemini-");
+        }
+        self.supported_generation_methods
+            .iter()
+            .any(|m| m == "generateContent")
+    }
+}
+
+/// Parse one page of the models list, entry by entry: an entry this build
+/// can't read (a missing or retyped field) is skipped instead of failing the
+/// whole list, and a missing display name falls back to the id.
+fn parse_models_page(body: &str) -> Result<(Vec<GeminiModel>, Option<String>), ModelFetchError> {
+    let page: serde_json::Value = serde_json::from_str(body)
+        .map_err(|e| ModelFetchError::ParseError(format!("the model list wasn't valid JSON ({e})")))?;
+    let entries = page.get("models").and_then(|m| m.as_array());
+    let mut models = Vec::new();
+    let mut skipped = 0usize;
+    for entry in entries.into_iter().flatten() {
+        match serde_json::from_value::<GeminiModel>(entry.clone()) {
+            Ok(mut model) => {
+                if model.display_name.trim().is_empty() {
+                    model.display_name = model.name.trim_start_matches("models/").to_string();
+                }
+                models.push(model);
+            }
+            Err(_) => skipped += 1,
+        }
+    }
+    if skipped > 0 {
+        tracing::warn!("Gemini model list: skipped {} unreadable entries", skipped);
+    }
+    let next = page
+        .get("nextPageToken")
+        .and_then(|t| t.as_str())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
+    Ok((models, next))
 }
 
 struct ModelsCache {
@@ -120,24 +168,20 @@ pub async fn fetch_gemini_models(
             )));
         }
 
-        let list_response: ModelsListResponse =
-            response.json().await.map_err(|e| e.without_url())?;
-        all_models.extend(list_response.models);
+        let body = response.text().await.map_err(|e| e.without_url())?;
+        let (models, next_page_token) = parse_models_page(&body)?;
+        all_models.extend(models);
 
-        if list_response.next_page_token.is_none() {
+        if next_page_token.is_none() {
             break;
         }
-        page_token = list_response.next_page_token;
+        page_token = next_page_token;
     }
 
     // Filter to only models that support generateContent
     let filtered_models: Vec<GeminiModel> = all_models
         .into_iter()
-        .filter(|model| {
-            model
-                .supported_generation_methods
-                .contains(&"generateContent".to_string())
-        })
+        .filter(GeminiModel::offered_for_chat)
         .collect();
 
     tracing::debug!(
@@ -172,6 +216,46 @@ mod tests {
     async fn test_fetch_models_no_api_key() {
         let result = fetch_gemini_models(None).await;
         assert!(matches!(result, Err(ModelFetchError::NoApiKey)));
+    }
+
+    #[test]
+    fn a_page_with_odd_entries_still_lists_the_readable_ones() {
+        let body = r#"{
+            "models": [
+                {"name": "models/gemini-3.8-flash", "displayName": "Gemini 3.8 Flash",
+                 "supportedGenerationMethods": ["generateContent", "countTokens"]},
+                {"name": "models/gemini-4-neon"},
+                {"name": "models/gemini-4-argon", "displayName": null},
+                {"name": "models/text-embedding-9", "displayName": "Embedding",
+                 "supportedGenerationMethods": ["embedContent"]},
+                {"name": "models/veo-5"},
+                {"displayName": "No id"},
+                "not an object"
+            ],
+            "nextPageToken": "abc"
+        }"#;
+        let (models, next) = parse_models_page(body).expect("parses");
+        assert_eq!(next.as_deref(), Some("abc"));
+        let offered: Vec<(&str, &str)> = models
+            .iter()
+            .filter(|m| m.offered_for_chat())
+            .map(|m| (m.name.as_str(), m.display_name.as_str()))
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                ("models/gemini-3.8-flash", "Gemini 3.8 Flash"),
+                ("models/gemini-4-neon", "gemini-4-neon"),
+                ("models/gemini-4-argon", "gemini-4-argon"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_or_broken_page_is_handled() {
+        let (models, next) = parse_models_page("{}").expect("parses");
+        assert!(models.is_empty() && next.is_none());
+        assert!(matches!(parse_models_page("<html>"), Err(ModelFetchError::ParseError(_))));
     }
 
     #[test]

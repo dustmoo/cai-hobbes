@@ -440,6 +440,36 @@ impl GeminiModel {
     }
 }
 
+/// The value Google documents for a function call the model didn't mint
+/// itself (history carried over from another model or provider): it tells
+/// the API to skip signature validation for that part.
+const SKIP_SIGNATURE_VALIDATION: &str = "skip_thought_signature_validator";
+
+/// True when a 400 says a function call has no thought signature at all
+/// (Gemini 3 and 4 require one), as opposed to carrying a foreign one.
+fn is_missing_thought_signature_error(body: &str) -> bool {
+    body.to_ascii_lowercase().contains("missing a thought_signature")
+}
+
+/// Give every `FunctionCall` part that has no signature the documented
+/// skip-validation value, leaving real signatures alone. For history whose
+/// calls were made under another provider, or had their foreign signatures
+/// stripped: Gemini 3 and 4 reject such a call outright.
+fn fill_missing_thought_signatures(contents: &mut [Content]) {
+    for content in contents.iter_mut() {
+        for part in content.parts.iter_mut() {
+            if let Part::FunctionCall {
+                thought_signature, ..
+            } = part
+            {
+                if thought_signature.as_deref().is_none_or(str::is_empty) {
+                    *thought_signature = Some(SKIP_SIGNATURE_VALIDATION.to_string());
+                }
+            }
+        }
+    }
+}
+
 /// Clear `thoughtSignature` from every `FunctionCall` part of an already-built
 /// Gemini request's `contents`. Belt-and-braces fallback for a mid-chat
 /// provider switch: history can carry a signature minted by a different
@@ -1536,6 +1566,7 @@ impl LlmConnector for GeminiConnector {
         // once. This never fires after stream data has been emitted, since
         // it only triggers on the pre-stream status check below.
         let mut signature_retry_used = false;
+        let mut signature_fill_used = false;
 
         for attempt in 0..MAX_RETRIES {
             let response = match with_gemini_key(client.post(&url), &api_key)
@@ -1569,8 +1600,27 @@ impl LlmConnector for GeminiConnector {
                 // of the loop silently. In the extremely unlikely case where
                 // this is the last available attempt, skip straight to the
                 // normal error-reporting path below instead.
+                // A call with no signature at all (made under another
+                // provider, or stripped by the retry below): fill in the
+                // skip-validation value and try again, once.
+                if !signature_fill_used
+                    && attempt + 1 < MAX_RETRIES
+                    && status.as_u16() == 400
+                    && is_missing_thought_signature_error(&body_text)
+                {
+                    signature_fill_used = true;
+                    tracing::warn!(
+                        provider = "gemini",
+                        model = %model,
+                        "Gemini requires a thought signature on a function call that has none; marking those calls to skip validation and retrying once"
+                    );
+                    fill_missing_thought_signatures(&mut request_body.contents);
+                    continue;
+                }
+
                 if !signature_retry_used
                     && attempt + 1 < MAX_RETRIES
+                    && !is_missing_thought_signature_error(&body_text)
                     && crate::llm::is_gemini_thought_signature_error(status.as_u16(), &body_text)
                 {
                     signature_retry_used = true;
@@ -3206,6 +3256,42 @@ mod tests {
     fn does_not_detect_gemini_429() {
         let body = r#"{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}"#;
         assert!(!crate::llm::is_gemini_thought_signature_error(429, body));
+    }
+
+    #[test]
+    fn missing_signatures_are_filled_and_real_ones_kept() {
+        let call = |sig: Option<&str>| Part::FunctionCall {
+            function_call: FunctionCallPart {
+                name: "search".to_string(),
+                args: serde_json::json!({}),
+            },
+            thought_signature: sig.map(str::to_string),
+        };
+        let mut contents = vec![Content {
+            role: "model".to_string(),
+            parts: vec![call(None), call(Some("")), call(Some("real-sig"))],
+        }];
+        fill_missing_thought_signatures(&mut contents);
+        let sigs: Vec<Option<String>> = contents[0]
+            .parts
+            .iter()
+            .map(|p| match p {
+                Part::FunctionCall { thought_signature, .. } => thought_signature.clone(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sigs,
+            [
+                Some(SKIP_SIGNATURE_VALIDATION.to_string()),
+                Some(SKIP_SIGNATURE_VALIDATION.to_string()),
+                Some("real-sig".to_string()),
+            ]
+        );
+
+        let body = r#"{"error":{"code":400,"message":"Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly","status":"INVALID_ARGUMENT"}}"#;
+        assert!(is_missing_thought_signature_error(body));
+        assert!(!is_missing_thought_signature_error("Invalid thought signature provided."));
     }
 
     #[test]

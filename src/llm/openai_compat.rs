@@ -612,7 +612,10 @@ You MUST respond with valid JSON containing exactly these fields:
 - "tab_emoji": A single emoji that specifically captures this chat's topic — reach for the most precise, least-generic match to the actual subject matter (a tool, domain, object, or action mentioned), not a default like 💬, 🤖, 📝, ✅, or 🚀. Vary your choice across different chats rather than reusing a small favorite set. Examples of specific picks: "🐛" for a bug hunt, "🧮" for a math problem, "🗺️" for trip planning, "🔐" for auth work, "🍞" for a baking recipe."#;
 
         let user_message = format!(
-            "Previous Summary:\n---\n{}\n---\n\nRecent Messages:\n---\n{}\n---",
+            // The closing line names JSON in the user message itself: OpenAI's
+            // Responses-backed endpoints reject `json_object` output unless an
+            // input message (not only the instructions) contains the word.
+            "Previous Summary:\n---\n{}\n---\n\nRecent Messages:\n---\n{}\n---\n\nRespond with the JSON object described above.",
             previous_summary, recent_messages
         );
 
