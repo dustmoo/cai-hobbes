@@ -2434,6 +2434,10 @@ video {
   flex-shrink: 0;
 }
 
+.\!shrink {
+  flex-shrink: 1 !important;
+}
+
 .shrink {
   flex-shrink: 1;
 }
@@ -5542,6 +5546,14 @@ video {
 
 .group:hover .group-hover\:flex {
   display: flex;
+}
+
+.group:hover .group-hover\:min-w-0 {
+  min-width: 0px;
+}
+
+.group:hover .group-hover\:shrink {
+  flex-shrink: 1;
 }
 
 .group:hover .group-hover\:text-fg {

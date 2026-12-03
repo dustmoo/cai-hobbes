@@ -327,6 +327,15 @@ pub(super) fn TodoRow(
     } else {
         "hidden group-hover:flex items-center gap-1.5"
     };
+    // While the cluster shows it takes its width from the WHAT column, so
+    // that column's pills give way with the title instead of sliding under
+    // the buttons. At rest they keep their full width and the title alone
+    // truncates.
+    let pill_give = if menu_now.is_some() {
+        "min-w-0 !shrink"
+    } else {
+        "shrink-0 group-hover:shrink group-hover:min-w-0"
+    };
 
     rsx! {
         div {
@@ -528,12 +537,12 @@ pub(super) fn TodoRow(
                 // A todo with neither wears it only on hover, so untagged rows
                 // stay quiet but never lose the affordance.
                 div {
-                    class: "relative shrink-0",
+                    class: "relative max-w-40 {pill_give}",
                     button {
                         class: if project_title.is_some() || !todo.tags.is_empty() {
-                            "{PILL} hover:text-fg hover:border-subtle max-w-40"
+                            "{PILL} hover:text-fg hover:border-subtle max-w-full"
                         } else {
-                            "{PILL} max-w-40 opacity-0 group-hover:opacity-100 hover:text-fg transition-opacity"
+                            "{PILL} max-w-full opacity-0 group-hover:opacity-100 hover:text-fg transition-opacity"
                         },
                         title: "Project and tags",
                         onclick: move |evt| {
@@ -579,7 +588,7 @@ pub(super) fn TodoRow(
                 // Carrier session pill — the assignment's door.
                 if let Some(label) = carrier_label.clone() {
                     button {
-                        class: "{carrier_pill_class} max-w-44 overflow-hidden hover:brightness-110",
+                        class: "{carrier_pill_class} max-w-44 overflow-hidden hover:brightness-110 {pill_give}",
                         title: if is_chat_carrier { "Carried by this chat — click to open" } else { "Carried by this agent session — click to open the Fleet" },
                         onclick: {
                             let carrier_session_id = carrier_session_id.clone();
@@ -654,13 +663,18 @@ pub(super) fn TodoRow(
                         div {
                             class: "relative",
                             button {
-                                class: "{BTN_SECONDARY}",
+                                class: "{BTN_SECONDARY} inline-flex items-center gap-1",
+                                title: "Hand to Hobbes",
+                                "aria-label": "Hand to Hobbes",
                                 onclick: move |evt| {
                                     evt.stop_propagation();
                                     let next = (menu_now != Some(RowMenu::Hand)).then_some(RowMenu::Hand);
                                     menu.set(next);
                                 },
-                                "Hand to Hobbes ▾"
+                                // The tiger alone: the full label left the
+                                // title no room in a narrow planner.
+                                Icon { width: 12, height: 12, icon: crate::components::pixel_icons::HobbesTiger }
+                                "▾"
                             }
                             if menu_now == Some(RowMenu::Hand) {
                                 div {
