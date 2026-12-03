@@ -59,6 +59,18 @@ fn filter_voices(filter: &str) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// The realtime model pull-down: the known models, the key's own list once
+/// loaded, and the saved one when it is neither (so it stays selectable).
+fn model_choices(current: &str, loaded: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = crate::voice::gemini_live::KNOWN_LIVE_MODELS.iter().map(|m| m.to_string()).collect();
+    for m in loaded.iter().map(String::as_str).chain([current]) {
+        if !m.is_empty() && !out.iter().any(|o| o == m) {
+            out.push(m.to_string());
+        }
+    }
+    out
+}
+
 /// Catalogue voices shown at once: the rest are reached by filtering.
 const MAX_CATALOG_SHOWN: usize = 60;
 
@@ -281,6 +293,7 @@ fn VoiceCard(ctx: SettingsCtx) -> Element {
     let mut catalog = use_signal(Vec::<crate::voice::gemini_live::CatalogVoice>::new);
     let mut catalog_loading = use_signal(|| false);
     let mut catalog_note = use_signal(|| None::<String>);
+    let mut catalog_done = use_signal(|| None::<String>);
     let mut sample_playing = use_signal(|| false);
     let mut sample_note = use_signal(|| None::<String>);
     let mut live_models = use_signal(Vec::<String>::new);
@@ -392,21 +405,17 @@ fn VoiceCard(ctx: SettingsCtx) -> Element {
                                         label { class: "block text-sm font-medium text-fg-muted mb-1", "Realtime model" }
                                         div {
                                             class: "flex gap-2",
-                                            input {
-                                                class: "flex-1 min-w-0 px-3 py-2 bg-input border border-subtle rounded-md text-sm",
-                                                placeholder: "{default_model}",
-                                                value: "{vp.model}",
-                                                list: "voice-live-models",
-                                                oninput: move |e| {
+                                            select {
+                                                class: "flex-1 min-w-0 px-3 py-2 bg-input border border-subtle rounded-md text-sm text-fg",
+                                                "aria-label": "Realtime model",
+                                                onchange: move |e| {
                                                     if let Some(c) = local_settings.write().connector_by_id_mut(&model_id) {
                                                         c.voice.get_or_insert_with(VoiceProfile::default).model = e.value();
                                                     }
-                                                }
-                                            }
-                                            datalist {
-                                                id: "voice-live-models",
-                                                for m in live_models.read().iter() {
-                                                    option { value: "{m}" }
+                                                },
+                                                option { value: "", selected: vp.model.trim().is_empty(), "Default ({default_model})" }
+                                                for m in model_choices(vp.model.trim(), &live_models.read()) {
+                                                    option { value: "{m}", selected: m == vp.model.trim(), "{m}" }
                                                 }
                                             }
                                             button {
@@ -434,6 +443,9 @@ fn VoiceCard(ctx: SettingsCtx) -> Element {
                                         }
                                         if let Some(err) = live_models_error.read().as_ref() {
                                             p { class: "text-xs text-red-400 mt-1", "{err}" }
+                                        }
+                                        if !crate::voice::gemini_live::is_conversational(&vp.model) {
+                                            p { class: "text-xs text-yellow-400 mt-1", "{vp.model.trim()} translates speech and can't hold a conversation, so voice uses {default_model}. Pick another model to clear this." }
                                         }
                                     }
                                     div {
@@ -472,10 +484,19 @@ fn VoiceCard(ctx: SettingsCtx) -> Element {
                                                                 .unwrap_or_default();
                                                             catalog_loading.set(true);
                                                             catalog_note.set(None);
+                                                            catalog_done.set(None);
                                                             spawn(async move {
                                                                 match crate::voice::gemini_live::list_voices(&key).await {
                                                                     Ok(list) if list.is_empty() => catalog_note.set(Some("Google returned no voices for this key.".into())),
-                                                                    Ok(list) => catalog.set(list),
+                                                                    Ok(list) => {
+                                                                        let new = list.iter().filter(|v| voice_style(&v.name).is_none()).count();
+                                                                        catalog_done.set(Some(if new == 0 {
+                                                                            format!("Google listed {} voices for this key, all already shown.", list.len())
+                                                                        } else {
+                                                                            format!("Loaded {new} more voices. Filter to find one.")
+                                                                        }));
+                                                                        catalog.set(list);
+                                                                    }
                                                                     Err(e) => catalog_note.set(Some(e)),
                                                                 }
                                                                 catalog_loading.set(false);
@@ -486,6 +507,9 @@ fn VoiceCard(ctx: SettingsCtx) -> Element {
                                                 }
                                                 if let Some(n) = catalog_note.read().clone() {
                                                     p { class: "text-xs text-red-400 mt-1", "{n}" }
+                                                }
+                                                if let Some(n) = catalog_done.read().clone() {
+                                                    p { class: "text-xs text-fg-muted mt-1", "{n}" }
                                                 }
                                                 div {
                                                     class: "flex flex-wrap gap-1.5 mt-2",
@@ -1183,6 +1207,11 @@ mod voice_list_tests {
             .map(|i| crate::voice::gemini_live::CatalogVoice { name: format!("Vela{i}"), detail: "calm narrator".into() })
             .chain([crate::voice::gemini_live::CatalogVoice { name: "kore".into(), detail: "dup".into() }])
             .collect();
+        assert_eq!(model_choices("", &[]), vec!["gemini-4-live", "gemini-3.8-live"]);
+        assert_eq!(
+            model_choices("my-live", &["gemini-4-live".into(), "gemini-x-live".into()]),
+            vec!["gemini-4-live", "gemini-3.8-live", "gemini-x-live", "my-live"]
+        );
         let (all, hidden) = shown_voices("", &cat);
         assert_eq!((all.len(), hidden), (30 + MAX_CATALOG_SHOWN, 10));
         let (calm, hidden) = shown_voices("vela6", &cat);

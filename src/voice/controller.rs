@@ -564,7 +564,12 @@ pub fn realtime_for(settings: &crate::settings::Settings) -> Result<(Box<dyn Rea
         return Err(format!("The voice profile \"{}\" has no API key.", conn.name));
     };
     let vp = conn.voice.clone().unwrap_or_default();
-    let chosen = !vp.model.trim().is_empty();
+    // A translate or transcribe model can't hold a conversation: use the default.
+    let conversational = crate::voice::gemini_live::is_conversational(&vp.model);
+    if !conversational {
+        tracing::warn!("voice: {} doesn't converse; using the default voice model", vp.model.trim());
+    }
+    let chosen = !vp.model.trim().is_empty() && conversational;
     let model = if chosen {
         vp.model.trim().to_string()
     } else {

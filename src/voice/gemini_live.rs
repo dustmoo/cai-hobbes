@@ -93,6 +93,16 @@ pub async fn list_live_models(api_key: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// The realtime models offered before the key's own list is loaded.
+pub const KNOWN_LIVE_MODELS: &[&str] = &[GEMINI_4_LIVE, GEMINI_3_8_LIVE];
+
+/// Whether a Live model holds a conversation. Translate and transcribe
+/// models open the same socket but only render the person's own speech.
+pub fn is_conversational(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    !m.contains("translate") && !m.contains("transcribe")
+}
+
 /// One voice from Google's catalogue.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogVoice {
@@ -122,6 +132,14 @@ pub async fn list_voices(api_key: &str) -> Result<Vec<CatalogVoice>, String> {
         }
         let body: Value = resp.json().await.map_err(net_err)?;
         let (voices, next) = voices_from_page(&body);
+        // Field names only (no content): enough to see a shape Hobbes misreads.
+        let listed = body.get("voices").and_then(Value::as_array);
+        let keys = |v: Option<&Value>| {
+            v.and_then(Value::as_object).map(|o| o.keys().cloned().collect::<Vec<_>>().join(",")).unwrap_or_default()
+        };
+        let (entries, usable) = (listed.map_or(0, Vec::len), voices.len());
+        let (page_keys, entry_keys) = (keys(Some(&body)), keys(listed.and_then(|l| l.first())));
+        tracing::info!("voice: voice list page: {entries} entries, {usable} usable; page keys [{page_keys}]; entry keys [{entry_keys}]");
         for v in voices {
             if !out.iter().any(|o| o.name.eq_ignore_ascii_case(&v.name)) {
                 out.push(v);
@@ -159,7 +177,9 @@ fn voices_from_page(body: &Value) -> (Vec<CatalogVoice>, Option<String>) {
                         .is_none_or(|t| t.to_ascii_lowercase().contains("prebuilt"))
                 })
                 .filter_map(|v| {
-                    let id = str_field(v, "id", "id").or_else(|| str_field(v, "display_name", "displayName"))?;
+                    let id = str_field(v, "id", "id")
+                        .or_else(|| str_field(v, "name", "name"))
+                        .or_else(|| str_field(v, "display_name", "displayName"))?;
                     let name = id.strip_prefix("voices/").unwrap_or(id).to_string();
                     let detail = match str_field(v, "description", "description") {
                         Some(d) => d.to_string(),
@@ -196,6 +216,7 @@ fn live_models_from_page(body: &Value) -> Vec<String> {
                 })
                 .filter_map(|m| m.get("name").and_then(Value::as_str))
                 .map(|n| n.strip_prefix("models/").unwrap_or(n).to_string())
+                .filter(|n| is_conversational(n))
                 .collect()
         })
         .unwrap_or_default()
@@ -1172,7 +1193,7 @@ mod tests {
         let body = json!({"voices": [
             {"id": "Puck", "type": "prebuilt", "description": "Upbeat"},
             {"id": "voices/Vela", "type": "PREBUILT", "gender": "female", "languageCode": "en-GB"},
-            {"display_name": "Orion", "language_code": "en-US", "accent": "Texan"},
+            {"name": "voices/Orion", "language_code": "en-US", "accent": "Texan"},
             {"id": "voice_abc123", "type": "replicated"},
             {"description": "no id"},
             "junk"
@@ -1183,6 +1204,17 @@ mod tests {
         assert_eq!(next.as_deref(), Some("p2"));
         assert_eq!(voices_from_page(&json!({"next_page_token": "x"})), (vec![], Some("x".into())));
         assert_eq!(voices_from_page(&json!([])), (vec![], None));
+    }
+
+    #[test]
+    fn translate_and_transcribe_models_are_not_offered_for_conversation() {
+        assert!(is_conversational("gemini-4-live") && is_conversational("gemini-3.8-live-extended-thinking"));
+        assert!(!is_conversational("gemini-4-live-translate") && !is_conversational("gemini-4-live-Transcribe"));
+        let page = json!({"models": [
+            {"name": "models/gemini-4-live", "supportedGenerationMethods": ["bidiGenerateContent"]},
+            {"name": "models/gemini-4-live-translate", "supportedGenerationMethods": ["bidiGenerateContent"]}
+        ]});
+        assert_eq!(live_models_from_page(&page), vec!["gemini-4-live"]);
     }
 
     #[test]
