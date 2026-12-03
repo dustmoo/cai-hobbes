@@ -2191,10 +2191,28 @@ pub fn agent_time_scope_allows(tool: &str, args: &serde_json::Value) -> ScopeVer
 ///    contact details ([`targets_personal_contact`]: a quoted person-like
 ///    name plus phone / email / address / contact) → NeedsApproval; no
 ///    recognisable verb → NeedsApproval (unknown is treated as an outside
-///    effect, never as a read).
+///    effect, never as a read). A write token that names what a read
+///    returns (`FETCH_MESSAGE`, see [`writes_by_name`]) is not an outside
+///    effect.
+/// 3. `COMPOSIO_EXECUTE_TOOL` is judged by rule 2 on the tool it runs.
 pub fn agent_time_scope(tool: &str, args: &serde_json::Value) -> (ScopeVerdict, ScopeReason) {
     use ScopeReason as R;
     use ScopeVerdict::*;
+    // `COMPOSIO_EXECUTE_TOOL` is judged by the tool it runs, as a direct
+    // call to that tool would be (`profile_flow::execute_target`, the reading
+    // the dispatcher uses) — by its name only, never as a Hobbes built-in,
+    // since it runs on Composio. A target that can't be read, or another
+    // wrapper inside, asks.
+    if tool == crate::mcp::manager::profile_flow::EXECUTE_TOOL {
+        let Some((inner, inner_args)) = crate::mcp::manager::profile_flow::execute_target(args) else {
+            return (NeedsApproval, R::Unrecognised);
+        };
+        let inner = inner.trim();
+        if inner.is_empty() || inner == tool {
+            return (NeedsApproval, R::Unrecognised);
+        }
+        return scope_by_name(inner, &inner_args);
+    }
     match tool {
         "HOBBES_AGENT_TIME" | "HOBBES_TODO_LIST" | "HOBBES_CALENDAR_LIST" | "HOBBES_PROJECT_LIST"
         | "HOBBES_FLEET_STATUS" | "HOBBES_LIST_TIMERS" | "HOBBES_PAGE_RESULT"
@@ -2231,14 +2249,45 @@ pub fn agent_time_scope(tool: &str, args: &serde_json::Value) -> (ScopeVerdict, 
         t if t.starts_with("HOBBES_") => return (Deny, R::HobbesOffLimits),
         _ => {}
     }
+    scope_by_name(tool, args)
+}
 
+/// Write tokens that are as often the thing a tool reads as the act it
+/// performs: `FETCH_MESSAGE`, `GET_COMMIT`, `LIST_LABEL`. After a leading
+/// read verb they don't make the call an outside effect.
+const NOUN_LIKE_WRITE_TOKENS: &[&str] = &[
+    "message", "email", "comment", "label", "order", "schedule", "post", "commit", "reply", "call",
+];
+
+/// Whether the name's write tokens mark an outside effect. They do unless a
+/// read verb comes before the first of them and every one of them is a
+/// noun-like token (`GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID` reads;
+/// `GMAIL_SEND_MESSAGE`, `search_and_replace` and `get_or_create` write).
+fn writes_by_name(tokens: &[String]) -> bool {
+    let is = |set: &[&str], t: &String| set.contains(&t.as_str());
+    let Some(first_write) = tokens.iter().position(|t| is(WRITE_TOKENS, t)) else {
+        return false;
+    };
+    let read_leads = tokens[..first_write].iter().any(|t| is(READ_TOKENS, t));
+    let only_nouns = tokens
+        .iter()
+        .filter(|t| is(WRITE_TOKENS, t))
+        .all(|t| is(NOUN_LIKE_WRITE_TOKENS, t));
+    !(read_leads && only_nouns)
+}
+
+/// Rule 2 of [`agent_time_scope`]: a tool that isn't Hobbes' own, by the
+/// tokens in its name.
+fn scope_by_name(tool: &str, args: &serde_json::Value) -> (ScopeVerdict, ScopeReason) {
+    use ScopeReason as R;
+    use ScopeVerdict::*;
     let tokens = name_tokens(tool);
     let has = |set: &[&str]| tokens.iter().any(|t| set.contains(&t.as_str()));
     if has(DESTRUCTIVE_TOKENS) {
         (Deny, R::Destructive)
     } else if has(PERSON_TOKENS) {
         (NeedsApproval, R::PersonLookup)
-    } else if has(WRITE_TOKENS) {
+    } else if writes_by_name(&tokens) {
         (NeedsApproval, R::OutsideEffect)
     } else if has(READ_TOKENS) {
         let mut texts = Vec::new();
@@ -2546,6 +2595,37 @@ mod tests {
         assert_eq!(rec.len(), 1);
         assert_eq!(rec[0].end_reason, Some(AgentTimeEndReason::Recovered));
         assert!(s.agent_time_lease.is_none());
+    }
+
+    #[test]
+    fn a_read_named_for_what_it_reads_is_a_read() {
+        use ScopeVerdict::*;
+        let none = json!({});
+        for t in ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", "GMAIL_FETCH_MESSAGE_BY_THREAD_ID", "GITHUB_GET_A_COMMIT",
+                  "SLACK_LIST_SCHEDULED_MESSAGES_POST", "GMAIL_LIST_LABEL"] {
+            assert_eq!(agent_time_scope_allows(t, &none), Allow, "{t}");
+        }
+        for t in ["GMAIL_SEND_MESSAGE", "GMAIL_REPLY_TO_THREAD", "search_and_replace", "get_or_create_issue",
+                  "SLACK_POST_MESSAGE", "MESSAGE_FETCH", "GMAIL_FETCH_AND_SEND_MESSAGE"] {
+            assert_eq!(agent_time_scope_allows(t, &none), NeedsApproval, "{t}");
+        }
+        assert_eq!(agent_time_scope_allows("GMAIL_DELETE_MESSAGE", &none), Deny);
+    }
+
+    #[test]
+    fn the_composio_wrapper_is_judged_by_the_tool_it_runs() {
+        use ScopeVerdict::*;
+        let run = |inner: serde_json::Value| agent_time_scope_allows("COMPOSIO_EXECUTE_TOOL", &inner);
+        assert_eq!(run(json!({"tool_name": "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", "arguments": {"message_id": "1a", "format": "full"}})), Allow);
+        assert_eq!(run(json!({"tool_name": "GMAIL_SEND_EMAIL", "arguments": {"body": "hi"}})), NeedsApproval);
+        assert_eq!(run(json!({"tool_name": "GMAIL_DELETE_MESSAGE", "arguments": {}})), Deny);
+        // A person lookup inside the wrapper still asks.
+        assert_eq!(run(json!({"tool_name": "GMAIL_SEARCH_PEOPLE", "arguments": {}})), NeedsApproval);
+        // No readable target, a nested wrapper, or a Hobbes name: never a free pass.
+        assert_eq!(run(json!({})), NeedsApproval);
+        assert_eq!(run(json!({"tool_name": "  "})), NeedsApproval);
+        assert_eq!(run(json!({"tool_name": "COMPOSIO_EXECUTE_TOOL", "arguments": {"tool_name": "GMAIL_FETCH_EMAILS"}})), NeedsApproval);
+        assert_eq!(run(json!({"tool_name": "HOBBES_UPDATE_SCRATCHPAD"})), NeedsApproval);
     }
 
     #[test]

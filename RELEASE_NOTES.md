@@ -18,6 +18,10 @@ Hobbes can now see which tab you're working in and pass a message into it for yo
 - **More OpenAI models show a cost:** GPT-5.2, GPT-5.2 Pro, GPT-5.1 and o3-pro. GPT-5.4 now includes the surcharge on very long prompts.
 - **Claude Sonnet 4.5 is gone from the model list.** Anthropic has retired it. Chats that used it keep their history and costs.
 
+- **Fewer permission prompts on Heartbeat turns.** When Hobbes woke on its own, it asked before every Composio call made through the generic "execute tool" route, including plain reads such as fetching an email, and "Always allow" made no difference. Reads now run without asking; anything that sends, posts or changes something still asks.
+- **"Always allow" clears the other prompts it covers.** Ticking it on one prompt now also approves the matching calls already waiting in that chat, and a rule for a tool covers the same tool run through Composio's "execute tool" route.
+- **The Gemini model list loads again** in Settings, and a Gemini 3 or 4 chat no longer gets stuck after switching providers mid-chat.
+
 ## 🛡️ Security in v0.14.4
 
 - Updated the HTML sanitizer, the URL parser and the signature library to versions that fix published advisories.

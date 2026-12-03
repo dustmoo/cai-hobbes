@@ -418,6 +418,82 @@ pub fn release_allowed_flow_holds(
     calls.len()
 }
 
+/// **Pure.** The other calls waiting in `messages` that a trust rule just
+/// authored covers, so one "always allow" answers every prompt it applies
+/// to. Only plain permission holds from a turn the person started: never a
+/// risk hold, a flow hold, an always-asks built-in, a tab read, a skill load
+/// or a call from an unattended turn (those ask whatever the rules say).
+pub fn covered_by_new_rule(
+    messages: &[super::chat::Message],
+    rule: &crate::context::permissions::TrustRule,
+    project_id: Option<&str>,
+) -> Vec<ToolCall> {
+    messages
+        .iter()
+        .filter_map(|m| match &m.content {
+            super::shared::MessageContent::PermissionRequest(tc)
+                if tc.risk_reason.is_none()
+                    && tc.hold_rule_key.is_none()
+                    && tc.origin.is_some_and(|o| o.is_person())
+                    && !crate::components::builtin_tools::always_asks(&tc.tool_name)
+                    && !crate::hobbes_tabs::is_tab_tool(&tc.tool_name)
+                    && !is_skill_invoke_request(tc) =>
+            {
+                let mut args: serde_json::Value =
+                    serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null);
+                crate::mcp::manager::profile_reach::strip_profile_arg(&tc.tool_name, &mut args);
+                crate::context::trust::evaluate(
+                    std::slice::from_ref(rule),
+                    &tc.server_name,
+                    &tc.tool_name,
+                    &args,
+                    &crate::context::trust::TrustCtx { project_id },
+                )
+                .map(|_| tc.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Approve every other call waiting in the session that `rule` covers
+/// ([`covered_by_new_rule`]), logging each as a rule hit. Not during agent
+/// time, which holds outside effects call by call.
+pub fn release_rule_covered_holds(
+    session_state: Signal<crate::session::SessionState>,
+    planner: &crate::todo::PlannerState,
+    session_id: &str,
+    rule: &crate::context::permissions::TrustRule,
+    skip_execution_id: &str,
+) -> usize {
+    if planner.is_agent_time_session(session_id) || crate::agent_time_runtime::is_agent_time_chat_now(planner, session_id) {
+        return 0;
+    }
+    let (calls, project_id) = {
+        let state = session_state.peek();
+        let Some(s) = state.sessions.get(session_id) else { return 0 };
+        let calls: Vec<ToolCall> = covered_by_new_rule(&s.messages, rule, s.project_id.as_deref())
+            .into_iter()
+            .filter(|tc| tc.execution_id != skip_execution_id)
+            .collect();
+        (calls, s.project_id.clone())
+    };
+    for tc in &calls {
+        let args: serde_json::Value = serde_json::from_str(&tc.arguments).unwrap_or(serde_json::Value::Null);
+        crate::context::trust_store::log_decision(crate::context::trust_store::TrustDecision::new(
+            crate::context::trust_store::DecisionKind::RuleHit,
+            &tc.server_name,
+            &tc.tool_name,
+            crate::context::trust_store::arg_summary(&args),
+            Some(session_id.to_string()),
+            project_id.clone(),
+            Some(rule.id.clone()),
+        ));
+        approve_held_call(session_state, session_id, &tc.execution_id);
+    }
+    calls.len()
+}
+
 /// **Pure.** Whether the normal permission flow would run `tc` without
 /// asking: a trust rule matches it (as `McpManager::use_mcp_tool` matches
 /// them, on the raw server name and the arguments without the profile
@@ -584,6 +660,17 @@ pub fn PermissionPrompt(props: PermissionPromptProps) -> Element {
     // a rule would bypass nothing here, yet loosen typed chat.
     let risk_reason = tool_call.risk_reason.clone();
     let risk_held = risk_reason.is_some();
+    // Held because the turn wasn't started by the person (a Heartbeat wake):
+    // outside effects there ask every time whatever the trust rules say, so
+    // the rule option would promise something it can't do.
+    let unattended_held = !tab_read
+        && crate::components::builtin_tools::effective_origin(&tool_call, &props.session_id).is_unattended()
+        && crate::heartbeat::trust::gate_verdict(
+            true,
+            &tool_call.tool_name,
+            parsed_args.as_ref().unwrap_or(&serde_json::Value::Null),
+            false,
+        ) == crate::heartbeat::trust::HeartbeatVerdict::ForceApproval;
     // HOBBES_PROJECT_MERGE states what moves. Titles and to-dos are in
     // memory; the chat count is an index lookup run off the UI thread
     // (P-017), filled in when it lands.
@@ -789,11 +876,13 @@ pub fn PermissionPrompt(props: PermissionPromptProps) -> Element {
                 p { "Do you want to allow this?" }
                 if always_asks || risk_held {
                     p { class: "text-xs text-yellow-200/70", "Hobbes asks every time for this one; it can't be set to always allow." }
+                } else if unattended_held {
+                    p { class: "text-xs text-yellow-200/70", "Hobbes started this turn on its own, so it asks before anything that acts outside Hobbes. Reads run without asking." }
                 }
                 // Trust-rule authoring at the moment of decision (the skill
                 // prompt's remember-choice idiom). Never for a flow hold:
                 // its choices are the buttons below.
-                if !always_asks && !risk_held && !flow_held {
+                if !always_asks && !risk_held && !flow_held && !unattended_held {
                 div {
                     class: "flex flex-col gap-1 pt-1",
                     div {
@@ -871,7 +960,7 @@ pub fn PermissionPrompt(props: PermissionPromptProps) -> Element {
                                 crate::context::trust_store::DecisionKind::ApprovedRuleCreated,
                                 None,
                             );
-                        } else if *make_rule.peek() && !risk_held {
+                        } else if *make_rule.peek() && !risk_held && !unattended_held {
                             // Author the rule first (when asked), then approve.
                             let rule = crate::context::permissions::TrustRule {
                                 id: uuid::Uuid::new_v4().to_string(),
@@ -883,6 +972,7 @@ pub fn PermissionPrompt(props: PermissionPromptProps) -> Element {
                                     .flatten(),
                                 created_at: chrono::Utc::now(),
                             };
+                            let covering = rule.clone();
                             let rule_id = settings.write().add_trust_rule(rule);
                             let snapshot = settings.peek().clone();
                             if let Err(e) = settings_manager.read().save(&snapshot) {
@@ -890,7 +980,15 @@ pub fn PermissionPrompt(props: PermissionPromptProps) -> Element {
                             }
                             log_on_approve(
                                 crate::context::trust_store::DecisionKind::ApprovedRuleCreated,
-                                Some(rule_id),
+                                Some(rule_id.clone()),
+                            );
+                            // The other prompts this rule answers run too.
+                            release_rule_covered_holds(
+                                session_state,
+                                &planner.peek(),
+                                &owning_session_id,
+                                &crate::context::permissions::TrustRule { id: rule_id, ..covering },
+                                &tool_call.execution_id,
                             );
                         } else {
                             log_on_approve(
