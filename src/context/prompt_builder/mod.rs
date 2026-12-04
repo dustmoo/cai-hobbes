@@ -44,6 +44,11 @@ pub struct PromptBuilder<'a> {
     /// site from `HEARTBEAT.events_for_session_since`; read only when a new
     /// boundary tail is created, so replays are unaffected.
     pub(crate) heartbeat_events: Vec<crate::heartbeat::HeartbeatEvent>,
+    /// The `current_tab` line (`current_tab::context_line` /
+    /// `turn_line`): the tab the person is working in. Computed at the call
+    /// site so the builder stays free of the tracker and stream state; used
+    /// only where the tab tools are offered (the live Hobbes session).
+    pub(crate) current_tab: Option<String>,
 }
 
 impl<'a> PromptBuilder<'a> {
@@ -55,6 +60,7 @@ impl<'a> PromptBuilder<'a> {
             now: None,
             agent_time_tools: false,
             heartbeat_events: Vec::new(),
+            current_tab: None,
         }
     }
 
@@ -76,6 +82,13 @@ impl<'a> PromptBuilder<'a> {
     /// `todo::handlers::planner_today_context`.
     pub fn with_planner_today(mut self, planner_today: Option<serde_json::Value>) -> Self {
         self.planner_today = planner_today;
+        self
+    }
+
+    /// Attach the `current_tab` line (`current_tab::context_line`, or
+    /// `current_tab::turn_line` for a turn's boundary build).
+    pub fn with_current_tab(mut self, line: Option<String>) -> Self {
+        self.current_tab = line;
         self
     }
 

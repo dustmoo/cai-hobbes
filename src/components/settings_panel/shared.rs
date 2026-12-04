@@ -87,13 +87,17 @@ pub(super) fn flush_draft_into_instance(draft: &mut Settings, connector_id: &str
 /// phantom "unsaved changes" when a connector is merely selected for editing.
 /// A change saved from outside the panel that touches only fields the app
 /// writes on its own — `hobbes_read_tabs` (the Read other tabs toggle's
-/// immediate save, the approval prompt's "always"), trust rules and
+/// immediate save, the approval prompt's "always"),
+/// `hobbes_current_tab_title` and `hobbes_send_to_tabs` (their toggles'
+/// immediate saves), trust rules and
 /// always-allowed profile flows (made at an approval) — patched into the panel's `draft` so its other unsaved
 /// edits survive. `None` when `new` differs from `prev` in anything else:
 /// the caller then replaces the draft as before.
 pub(super) fn patch_draft(prev: &Settings, new: &Settings, draft: &Settings) -> Option<Settings> {
     let mut probe = comparable(new);
     probe.hobbes_read_tabs = prev.hobbes_read_tabs;
+    probe.hobbes_current_tab_title = prev.hobbes_current_tab_title;
+    probe.hobbes_send_to_tabs = prev.hobbes_send_to_tabs;
     probe.permission_settings.trust_rules = prev.permission_settings.trust_rules.clone();
     probe.permission_settings.profile_flows = prev.permission_settings.profile_flows.clone();
     if probe != comparable(prev) {
@@ -101,6 +105,8 @@ pub(super) fn patch_draft(prev: &Settings, new: &Settings, draft: &Settings) -> 
     }
     let mut out = draft.clone();
     out.hobbes_read_tabs = new.hobbes_read_tabs;
+    out.hobbes_current_tab_title = new.hobbes_current_tab_title;
+    out.hobbes_send_to_tabs = new.hobbes_send_to_tabs;
     out.permission_settings.trust_rules = new.permission_settings.trust_rules.clone();
     out.permission_settings.profile_flows = new.permission_settings.profile_flows.clone();
     Some(out)
@@ -131,6 +137,18 @@ mod draft_patch_tests {
         saved.hobbes_read_tabs = true;
         let patched = patch_draft(&prev, &saved, &draft).expect("patched, not replaced");
         assert!(patched.hobbes_read_tabs);
+        assert_eq!(patched.user_name.as_deref(), Some("unsaved edit"));
+        // So does the current-tab title toggle (saved the same way).
+        let mut untitled = prev.clone();
+        untitled.hobbes_current_tab_title = false;
+        let patched = patch_draft(&prev, &untitled, &draft).expect("patched, not replaced");
+        assert!(!patched.hobbes_current_tab_title);
+        assert_eq!(patched.user_name.as_deref(), Some("unsaved edit"));
+        // And the send-to-tabs toggle.
+        let mut no_send = prev.clone();
+        no_send.hobbes_send_to_tabs = false;
+        let patched = patch_draft(&prev, &no_send, &draft).expect("patched, not replaced");
+        assert!(!patched.hobbes_send_to_tabs);
         assert_eq!(patched.user_name.as_deref(), Some("unsaved edit"));
         // A trust rule authored at an approval rides the same way.
         let mut ruled = prev.clone();

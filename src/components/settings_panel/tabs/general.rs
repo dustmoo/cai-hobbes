@@ -444,7 +444,7 @@ pub(in super::super) fn GeneralTab(
                                         }
                                         p {
                                             class: "text-xs text-fg-muted mb-3",
-                                            "Enable extended reasoning for complex tasks. Gemini 3 Pro uses thinking level, Gemini 2.5 uses thinking budget."
+                                            "Enable extended reasoning for complex tasks. Gemini 3 and 4 use a thinking level; Gemini 2.5 uses a thinking budget. When off, Hobbes requests each model's lowest thinking setting."
                                         }
 
                                         if local_settings.read().gemini_config.thinking_enabled {

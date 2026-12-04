@@ -293,13 +293,13 @@ impl ThreadState {
         let Some(tx) = self.mic_tx.clone() else {
             return Ok(());
         };
-        self.engine = Some(build_engine(tx, &self.shared)?);
+        self.engine = Some(guard("build", || build_engine(tx, &self.shared))??);
         Ok(())
     }
 
     fn teardown(&mut self) {
         if let Some(e) = self.engine.take() {
-            teardown(&e);
+            let _ = guard("teardown", || teardown(&e));
         }
     }
 
@@ -314,7 +314,7 @@ impl ThreadState {
         let running = self
             .engine
             .as_ref()
-            .is_some_and(|e| unsafe { e.engine.isRunning() });
+            .is_some_and(|e| guard("running check", || unsafe { e.engine.isRunning() }).unwrap_or(false));
         if running {
             self.shared.capture_failed.store(false, Ordering::Release);
             return;
@@ -352,9 +352,14 @@ impl ThreadState {
             }
             Cmd::Play { samples, epoch } => {
                 self.ensure_running();
-                match self.engine.as_ref() {
-                    Some(e) => schedule(e, &samples, epoch, &self.shared),
-                    None => self.shared.buffer_done(epoch),
+                let played = match self.engine.as_ref() {
+                    Some(e) => guard("play", || schedule(e, &samples, epoch, &self.shared)).is_ok(),
+                    None => false,
+                };
+                if !played {
+                    self.shared.buffer_done(epoch);
+                    // A broken engine is dropped; the watchdog rebuilds it.
+                    self.teardown();
                 }
             }
             Cmd::Flush => {
@@ -362,10 +367,10 @@ impl ThreadState {
                     // SAFETY: player belongs to this thread's engine; stop
                     // drops everything scheduled, play re-arms it for later
                     // buffers.
-                    unsafe {
+                    let _ = guard("flush", || unsafe {
                         e.player.stop();
                         e.player.play();
-                    }
+                    });
                 }
             }
             Cmd::Stop { reply } => {
@@ -393,6 +398,20 @@ fn audio_thread(rx: std_mpsc::Receiver<Cmd>, shared: Arc<Shared>) {
     }
     st.mic_tx = None;
     autoreleasepool(|_| st.teardown());
+}
+
+/// Run AVFAudio calls, turning a thrown Objective-C exception into an
+/// error. AVAudioEngine throws (rather than returning an error) when a
+/// device vanishes under it, for instance across sleep and wake; uncaught,
+/// that aborts the whole app.
+fn guard<R>(what: &str, f: impl FnOnce() -> R) -> Result<R, AudioError> {
+    // The closures only touch objects owned by this thread, which are
+    // dropped or rebuilt after a failure, never reused half-configured.
+    objc2::exception::catch(std::panic::AssertUnwindSafe(f)).map_err(|e| {
+        let detail = e.map(|e| format!("{e:?}")).unwrap_or_else(|| "unknown exception".into());
+        tracing::warn!("voice audio: {what} threw: {}", crate::log_utils::truncate_for_log(&detail, 300));
+        AudioError::Backend(format!("the audio system refused ({what})"))
+    })
 }
 
 fn ns_err(e: &NSError) -> AudioError {

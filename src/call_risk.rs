@@ -225,9 +225,11 @@ const TERMINAL_EXEC: &str = "HOBBES_TERMINAL_EXEC";
 ///   dispatch (`HOBBES_FLEET_STATUS`, `HOBBES_DISPATCH`,
 ///   `HOBBES_MESSAGE_PARENT`, `HOBBES_MESSAGE_WORKER`, `HOBBES_PEER_READ`),
 ///   decisions and agent time (`HOBBES_DECISIONS`, `HOBBES_AGENT_TIME`),
-///   tab reads (`HOBBES_TAB_LIST`, `HOBBES_TAB_READ`), and the terminal's
-///   `HOBBES_TERMINAL_TAIL` / `HOBBES_TERMINAL_RESET`. Their own gates
-///   (always-asks, the Heartbeat's scope, agent time) cover them.
+///   tab reads and sends (`HOBBES_TAB_LIST`, `HOBBES_TAB_READ`,
+///   `HOBBES_TAB_SEND`), and the terminal's `HOBBES_TERMINAL_TAIL` /
+///   `HOBBES_TERMINAL_RESET`. Their own gates (always-asks, the Heartbeat's
+///   scope, agent time, the tab gates) cover them; the turn a send starts in
+///   the receiving tab is relay-started, so this gate judges its calls.
 /// - MCP / Composio tools: by name ([`name_risk`]); plus, when the name says
 ///   it runs commands, the shell rules on its `command`/`cmd` argument, and
 ///   when it says it runs SQL, the SQL rules on its `sql`/`query` argument.
@@ -3166,6 +3168,7 @@ mod tests {
             tool_name: TERMINAL_EXEC.into(),
             status: ToolCallStatus::Running,
             risk_reason: reason.map(str::to_string),
+            target_session_id: None,
             origin: Some(crate::session::TurnOrigin::Voice),
             ..Default::default()
         };

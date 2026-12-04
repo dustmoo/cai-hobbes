@@ -288,7 +288,7 @@ pub fn sample_line(voice: &str) -> String {
     format!("Hi, I'm {voice}. This is how I'll sound when I bring you news from your day.")
 }
 
-/// Voice samples already fetched this run, by voice name: replaying one
+/// Voice samples already fetched this run, by model and voice name: replaying one
 /// costs nothing.
 type SampleCache = std::collections::HashMap<String, (Vec<i16>, u32)>;
 static SAMPLES: std::sync::Mutex<Option<SampleCache>> = std::sync::Mutex::new(None);
@@ -301,7 +301,9 @@ pub async fn voice_sample(
     mut setup: RealtimeSetup,
     voice: &str,
 ) -> Result<(Vec<i16>, u32), String> {
-    if let Some(hit) = SAMPLES.lock().ok().and_then(|m| m.as_ref().and_then(|m| m.get(voice).cloned())) {
+    // Per model: the same voice sounds different on another model.
+    let cache_key = format!("{}/{voice}", setup.model);
+    if let Some(hit) = SAMPLES.lock().ok().and_then(|m| m.as_ref().and_then(|m| m.get(&cache_key).cloned())) {
         return Ok(hit);
     }
     setup.voice_name = Some(voice.to_string());
@@ -338,7 +340,7 @@ pub async fn voice_sample(
     let _ = s.control.send(RealtimeControl::Close);
     result?;
     if let Ok(mut m) = SAMPLES.lock() {
-        m.get_or_insert_with(Default::default).insert(voice.to_string(), (pcm.clone(), rate));
+        m.get_or_insert_with(Default::default).insert(cache_key, (pcm.clone(), rate));
     }
     Ok((pcm, rate))
 }

@@ -59,6 +59,18 @@ pub struct GenerationConfig {
     pub response_schema: Option<serde_json::Value>,
 }
 
+impl GenerationConfig {
+    /// A generation config carrying only a thinking config, or `None` when
+    /// there is no thinking config to send.
+    fn with_thinking(thinking_config: Option<ThinkingConfig>) -> Option<Self> {
+        thinking_config.map(|tc| GenerationConfig {
+            thinking_config: Some(tc),
+            response_mime_type: None,
+            response_schema: None,
+        })
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct GeminiRequest {
     pub contents: Vec<Content>,
@@ -246,6 +258,10 @@ impl GeminiModel {
             _ if s.starts_with("gemini-4-neon") => GeminiModel::Gemini4Neon,
             _ if s.starts_with("gemini-4-hydrogen") => GeminiModel::Gemini4Hydrogen,
             _ if s.starts_with("gemini-4-argon") => GeminiModel::Gemini4Argon,
+            // Unrecognized Gemini 4 variant: keep it Unknown so the generic
+            // flash/pro heuristics below can't misprice it as a 3.x model
+            // (P-013). `gemini_4` still recognizes it.
+            _ if s.starts_with("gemini-4-") => Self::unknown(s),
 
             // Gemini 3.8 Series (GA 2026-09-02)
             _ if s.starts_with("gemini-3.8-flash") => GeminiModel::Gemini3_8Flash,
@@ -290,26 +306,37 @@ impl GeminiModel {
             _ if s.contains("flash") => GeminiModel::Gemini3_8Flash,          // assume latest gen
             _ if s.contains("pro") => GeminiModel::Gemini3_1ProPreview,
 
-            _ => {
-                tracing::warn!("Unknown Gemini model slug encountered: '{}'. Using the default pricing.", s);
-                GeminiModel::Unknown(s.to_string())
-            }
+            _ => Self::unknown(s),
         }
+    }
+
+    fn unknown(slug: &str) -> Self {
+        tracing::warn!(
+            "Unknown Gemini model slug encountered: '{}'. No cost will be reported.",
+            slug
+        );
+        GeminiModel::Unknown(slug.to_string())
     }
 
     /// The Gemini 4 line: implicit caching only (cached input at 5% of the
     /// input rate), no `minimal` thinking level.
+    /// Includes unrecognized `gemini-4-*` ids, which share the family's
+    /// caching behaviour.
     fn gemini_4(&self) -> bool {
-        matches!(
-            self,
+        match self {
             GeminiModel::Gemini4Carbon
-                | GeminiModel::Gemini4Neon
-                | GeminiModel::Gemini4Hydrogen
-                | GeminiModel::Gemini4Argon
-        )
+            | GeminiModel::Gemini4Neon
+            | GeminiModel::Gemini4Hydrogen
+            | GeminiModel::Gemini4Argon => true,
+            GeminiModel::Unknown(slug) => slug.starts_with("gemini-4-"),
+            _ => false,
+        }
     }
 
-    /// Per-1M-token (input, output) USD rates. Manually maintained and subject
+    /// Per-1M-token (input, output) USD rates, or `None` for an unknown model
+    /// (P-013: no fabricated or nearest-guess price). 2026-12-01: unknown
+    /// models report no cost; thinking tokens are billed at the output rate.
+    /// Manually maintained and subject
     /// to drift — re-verify against ai.google.dev/gemini-api/docs/pricing
     /// (see SYSTEM_PATTERNS P-013). 2026-11-20: added Gemini 4 Neon
     /// ($3.00/$15.00, paid tier only) and 4 Hydrogen ($1.50/$7.50, has a free
@@ -320,15 +347,15 @@ impl GeminiModel {
     /// 4 Argon (GA 2026-10-13, intro pricing through 2026-11-30, doubling
     /// 2026-12-01; paid tier only); confirmed 3.8 Flash and 3.1 Pro pricing
     /// unchanged from prior verification.
-    pub fn get_rates(&self, prompt_tokens: i32) -> (f64, f64) {
+    pub fn get_rates(&self, prompt_tokens: i32) -> Option<(f64, f64)> {
         self.get_rates_at(prompt_tokens, chrono::Utc::now().date_naive())
     }
 
     /// Date-aware rate lookup: 4 Argon carries introductory pricing through
     /// 2026-11-30 that doubles on 2026-12-01; 3.8/3.7/3.6 Flash carry
     /// introductory pricing through 2026-12-31 that doubles on 2027-01-01.
-    fn get_rates_at(&self, prompt_tokens: i32, today: chrono::NaiveDate) -> (f64, f64) {
-        match self {
+    fn get_rates_at(&self, prompt_tokens: i32, today: chrono::NaiveDate) -> Option<(f64, f64)> {
+        let rates = match self {
             // Gemini 4 Carbon (GA 2026-11-10) and 4 Argon (GA 2026-10-13),
             // priced alike: intro $2.00/$10.00 through 2026-11-30, then
             // $4.00/$20.00. No >200K prompt tier.
@@ -389,11 +416,10 @@ impl GeminiModel {
                 (0.00, 0.00)
             }
 
-            GeminiModel::Unknown(_) => {
-                // Safety default for ids with no entry: a low Flash-class rate
-                (0.10, 0.40)
-            }
-        }
+            // P-013: unknown model → no cost, never a nearest-guess price.
+            GeminiModel::Unknown(_) => return None,
+        };
+        Some(rates)
     }
 
     /// Cached input is billed as a fraction of the standard input rate:
@@ -411,6 +437,36 @@ impl GeminiModel {
     /// implicit caching, so creating a cache for it would fail every turn.
     pub fn supports_explicit_caching(&self) -> bool {
         !self.gemini_4()
+    }
+}
+
+/// The value Google documents for a function call the model didn't mint
+/// itself (history carried over from another model or provider): it tells
+/// the API to skip signature validation for that part.
+const SKIP_SIGNATURE_VALIDATION: &str = "skip_thought_signature_validator";
+
+/// True when a 400 says a function call has no thought signature at all
+/// (Gemini 3 and 4 require one), as opposed to carrying a foreign one.
+fn is_missing_thought_signature_error(body: &str) -> bool {
+    body.to_ascii_lowercase().contains("missing a thought_signature")
+}
+
+/// Give every `FunctionCall` part that has no signature the documented
+/// skip-validation value, leaving real signatures alone. For history whose
+/// calls were made under another provider, or had their foreign signatures
+/// stripped: Gemini 3 and 4 reject such a call outright.
+fn fill_missing_thought_signatures(contents: &mut [Content]) {
+    for content in contents.iter_mut() {
+        for part in content.parts.iter_mut() {
+            if let Part::FunctionCall {
+                thought_signature, ..
+            } = part
+            {
+                if thought_signature.as_deref().is_none_or(str::is_empty) {
+                    *thought_signature = Some(SKIP_SIGNATURE_VALIDATION.to_string());
+                }
+            }
+        }
     }
 }
 
@@ -436,12 +492,11 @@ fn strip_gemini_thought_signatures(contents: &mut [Content]) {
     }
 }
 
-/// Calculate cost in USD based on model and token usage.
-/// Pricing per million tokens for Gemini models (as of Jul 2026).
-/// Handles dynamic rates for Context Caching.
-pub fn calculate_cost(model: &str, usage: &UsageMetadata) -> f64 {
+/// Calculate cost in USD based on model and token usage, or `None` for an
+/// unknown model (P-013). Handles dynamic rates for Context Caching.
+pub fn calculate_cost(model: &str, usage: &UsageMetadata) -> Option<f64> {
     let gemini_model = GeminiModel::from_slug(model);
-    let (input_rate, output_rate) = gemini_model.get_rates(usage.prompt_token_count);
+    let (input_rate, output_rate) = gemini_model.get_rates(usage.prompt_token_count)?;
 
     // Safety check for cached tokens
     let cached_tokens = usage.cached_content_token_count.unwrap_or(0);
@@ -453,13 +508,13 @@ pub fn calculate_cost(model: &str, usage: &UsageMetadata) -> f64 {
     let input_cost = (standard_input_tokens as f64 / 1_000_000.0) * input_rate;
     let cached_cost = (cached_tokens as f64 / 1_000_000.0) * cached_rate;
 
-    // Note: thinking tokens are billed at the standard output rate on all current
-    // models (the legacy 2.5 Flash thinking surcharge was retired with the unified
-    // $0.30/$2.50 pricing).
-    let completion_tokens = usage.candidates_token_count.unwrap_or(0);
-    let output_cost = (completion_tokens as f64 / 1_000_000.0) * output_rate;
+    // `thoughtsTokenCount` is reported separately from
+    // `candidatesTokenCount`, and both are billed at the output rate.
+    let output_tokens =
+        usage.candidates_token_count.unwrap_or(0) + usage.thoughts_token_count.unwrap_or(0);
+    let output_cost = (output_tokens as f64 / 1_000_000.0) * output_rate;
 
-    input_cost + cached_cost + output_cost
+    Some(input_cost + cached_cost + output_cost)
 }
 
 #[derive(Deserialize, Debug)]
@@ -697,38 +752,15 @@ impl LlmFormatConverter for GeminiConnector {
         }
         let gemini_model = GeminiModel::from_slug(&model_slug);
 
-        let generation_config = if self.config.thinking_enabled {
-            match gemini_model.thinking_config_style() {
-                ThinkingConfigStyle::LevelPro | ThinkingConfigStyle::LevelFlash => {
-                    let level = if gemini_model
-                        .valid_thinking_levels()
-                        .contains(&self.config.thinking_level.as_str())
-                    {
-                        self.config.thinking_level.clone()
-                    } else {
-                        "high".to_string()
-                    };
-                    Some(ThinkingConfig {
-                        thinking_level: Some(level),
-                        thinking_budget: None,
-                        include_thoughts: Some(true),
-                    })
-                }
-                ThinkingConfigStyle::Budget => Some(ThinkingConfig {
-                    thinking_level: None,
-                    thinking_budget: self.config.thinking_budget,
-                    include_thoughts: Some(true),
-                }),
-                ThinkingConfigStyle::None => None,
-            }
-            .map(|tc| GenerationConfig {
-                thinking_config: Some(tc),
-                response_mime_type: None,
-                response_schema: None,
-            })
+        // Thinking disabled still sends an explicit floor: omitting the
+        // config leaves Gemini 3/4 at their default (medium/high) thinking.
+        let thinking_config = if self.config.thinking_enabled {
+            gemini_model
+                .enabled_thinking_config(&self.config.thinking_level, self.config.thinking_budget)
         } else {
-            None
+            gemini_model.minimal_thinking_config()
         };
+        let generation_config = GenerationConfig::with_thinking(thinking_config);
 
         let request = GeminiRequest {
             contents,
@@ -811,7 +843,7 @@ impl LlmFormatConverter for GeminiConnector {
                         cached_content_tokens: usage.cached_content_token_count,
                         cache_creation_tokens: None,
                         thoughts_tokens: usage.thoughts_token_count,
-                        cost: Some(cost),
+                        cost,
                     }));
                 }
             }
@@ -960,6 +992,61 @@ impl GeminiModel {
             | GeminiModel::Gemini2_5FlashLite => ThinkingConfigStyle::Budget,
             _ => ThinkingConfigStyle::None,
         }
+    }
+
+    /// Thinking config for a chat turn with thinking enabled. An unsupported
+    /// `level` falls back to "high", which every level style accepts.
+    pub fn enabled_thinking_config(
+        &self,
+        level: &str,
+        budget: Option<i32>,
+    ) -> Option<ThinkingConfig> {
+        match self.thinking_config_style() {
+            ThinkingConfigStyle::LevelPro | ThinkingConfigStyle::LevelFlash => {
+                let level = if self.valid_thinking_levels().contains(&level) {
+                    level
+                } else {
+                    "high"
+                };
+                Some(ThinkingConfig {
+                    thinking_level: Some(level.to_string()),
+                    thinking_budget: None,
+                    include_thoughts: Some(true),
+                })
+            }
+            ThinkingConfigStyle::Budget => Some(ThinkingConfig {
+                thinking_level: None,
+                thinking_budget: budget,
+                include_thoughts: Some(true),
+            }),
+            ThinkingConfigStyle::None => None,
+        }
+    }
+
+    /// Lowest-effort thinking config the model accepts, with thoughts hidden.
+    /// Used when thinking is disabled and for utility calls (summaries, tool
+    /// selection): omitting the config leaves Gemini 3/4 at their default
+    /// medium/high thinking, wasting tokens and latency.
+    ///
+    /// `minimal` is sent only where Google's thinking page lists it (checked
+    /// 2026-12-01): Gemini 4, the Pro line and 3.8 Flash (which 3.7 Flash is
+    /// routed to) reject it and get `low`. The 2.5 line gets no config: its
+    /// deprecated models are routed to 3.x models from 2026-12-01, where a
+    /// zero `thinkingBudget` isn't known to be accepted.
+    pub fn minimal_thinking_config(&self) -> Option<ThinkingConfig> {
+        let level = match self.thinking_config_style() {
+            ThinkingConfigStyle::LevelFlash => match self {
+                GeminiModel::Gemini3_8Flash | GeminiModel::Gemini3_7Flash => "low",
+                _ => "minimal",
+            },
+            ThinkingConfigStyle::LevelPro => "low",
+            ThinkingConfigStyle::Budget | ThinkingConfigStyle::None => return None,
+        };
+        Some(ThinkingConfig {
+            thinking_level: Some(level.to_string()),
+            thinking_budget: None,
+            include_thoughts: Some(false),
+        })
     }
 
     /// Returns the official human-readable name for this model
@@ -1138,6 +1225,11 @@ impl GeminiConnector {
         )
     }
 
+    /// Minimal thinking config for utility calls on the summary model.
+    fn summary_minimal_thinking_config(&self) -> Option<ThinkingConfig> {
+        GeminiModel::from_slug(&self.config.summary_model).minimal_thinking_config()
+    }
+
     /// Select the most useful tools from a large toolkit using LLM
     pub async fn select_tools_for_toolkit(
         &self,
@@ -1179,7 +1271,9 @@ impl GeminiConnector {
             tools: None,
             system_instruction: None,
             tool_config: None,
-            generation_config: None,
+            generation_config: GenerationConfig::with_thinking(
+                self.summary_minimal_thinking_config(),
+            ),
             cached_content: None,
         };
 
@@ -1472,6 +1566,7 @@ impl LlmConnector for GeminiConnector {
         // once. This never fires after stream data has been emitted, since
         // it only triggers on the pre-stream status check below.
         let mut signature_retry_used = false;
+        let mut signature_fill_used = false;
 
         for attempt in 0..MAX_RETRIES {
             let response = match with_gemini_key(client.post(&url), &api_key)
@@ -1505,8 +1600,27 @@ impl LlmConnector for GeminiConnector {
                 // of the loop silently. In the extremely unlikely case where
                 // this is the last available attempt, skip straight to the
                 // normal error-reporting path below instead.
+                // A call with no signature at all (made under another
+                // provider, or stripped by the retry below): fill in the
+                // skip-validation value and try again, once.
+                if !signature_fill_used
+                    && attempt + 1 < MAX_RETRIES
+                    && status.as_u16() == 400
+                    && is_missing_thought_signature_error(&body_text)
+                {
+                    signature_fill_used = true;
+                    tracing::warn!(
+                        provider = "gemini",
+                        model = %model,
+                        "Gemini requires a thought signature on a function call that has none; marking those calls to skip validation and retrying once"
+                    );
+                    fill_missing_thought_signatures(&mut request_body.contents);
+                    continue;
+                }
+
                 if !signature_retry_used
                     && attempt + 1 < MAX_RETRIES
+                    && !is_missing_thought_signature_error(&body_text)
                     && crate::llm::is_gemini_thought_signature_error(status.as_u16(), &body_text)
                 {
                     signature_retry_used = true;
@@ -2000,7 +2114,7 @@ Recent Messages:
             system_instruction: None,
             tool_config: None,
             generation_config: Some(GenerationConfig {
-                thinking_config: None,
+                thinking_config: self.summary_minimal_thinking_config(),
                 response_mime_type: Some("application/json".to_string()),
                 response_schema: Some(summary_schema),
             }),
@@ -2131,6 +2245,11 @@ fn unparse_json_response(text: &str) -> (String, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Priced-model shorthand: the tests below assert on plain `f64` costs.
+    fn calculate_cost(model: &str, usage: &UsageMetadata) -> f64 {
+        super::calculate_cost(model, usage).expect("priced model")
+    }
     use tokio::sync::mpsc;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -2543,7 +2662,7 @@ mod tests {
 
         // Flash 3.7/3.6 promo pricing is date-dependent; derive expected rates
         // from get_rates so this test holds on both sides of 2027-01-01.
-        let (flash37_in, flash37_out) = GeminiModel::Gemini3_7Flash.get_rates(0);
+        let (flash37_in, flash37_out) = GeminiModel::Gemini3_7Flash.get_rates(0).unwrap();
         let usage = make_usage(1_000_000, 0);
         let cost = calculate_cost("gemini-3.7-flash", &usage);
         assert!(
@@ -2578,15 +2697,88 @@ mod tests {
             cost
         );
 
-        // Fallback (unknown): Defaults to Gemini 2.0 Flash (Safety mechanism)
-        // 1M tokens * $0.10 rates
-        let usage = make_usage(1_000_000, 0);
-        let cost = calculate_cost("unknown-model", &usage);
+        // Thinking tokens are billed at the output rate alongside candidates.
+        let usage = UsageMetadata {
+            prompt_token_count: 0,
+            candidates_token_count: Some(400_000),
+            total_token_count: 1_000_000,
+            thoughts_token_count: Some(600_000),
+            cached_content_token_count: None,
+        };
+        let cost = calculate_cost("gemini-2.5-flash", &usage);
         assert!(
-            (cost - 0.10).abs() < 1e-6,
-            "Unknown model: Expected default $0.10 (Flash), got {}",
+            (cost - 2.50).abs() < 1e-6,
+            "Thoughts + candidates should bill 1M output tokens at $2.50, got {}",
             cost
         );
+    }
+
+    #[test]
+    fn test_calculate_cost_unknown_model_is_none() {
+        // P-013: an unknown model reports no cost, never a guessed price.
+        let usage = UsageMetadata {
+            prompt_token_count: 1_000_000,
+            candidates_token_count: Some(1_000),
+            total_token_count: 1_001_000,
+            thoughts_token_count: Some(1_000),
+            cached_content_token_count: None,
+        };
+        assert_eq!(super::calculate_cost("unknown-model", &usage), None);
+        assert_eq!(super::calculate_cost("gemini-4-krypton", &usage), None);
+        // Free/unpriced models are known and report a zero cost.
+        assert_eq!(super::calculate_cost("gemma-3-27b-it", &usage), Some(0.0));
+        assert_eq!(super::calculate_cost("nano-banana", &usage), Some(0.0));
+    }
+
+    #[test]
+    fn test_unknown_gemini_4_slug_not_misrouted() {
+        for slug in ["gemini-4-flash", "gemini-4-pro", "gemini-4-krypton"] {
+            let model = GeminiModel::from_slug(slug);
+            assert_eq!(model, GeminiModel::Unknown(slug.to_string()));
+            assert!(!model.supports_explicit_caching());
+            assert!((model.cached_input_multiplier() - 0.05).abs() < 1e-12);
+            assert_eq!(model.get_rates(0), None);
+        }
+        assert!(GeminiModel::Unknown("other-model".into()).supports_explicit_caching());
+    }
+
+    #[test]
+    fn test_minimal_thinking_config() {
+        let level = |m: GeminiModel| {
+            let tc = m.minimal_thinking_config().expect("thinking model");
+            assert_eq!(tc.include_thoughts, Some(false));
+            assert_eq!(tc.thinking_budget, None);
+            tc.thinking_level.unwrap()
+        };
+        assert_eq!(level(GeminiModel::Gemini3_6Flash), "minimal");
+        assert_eq!(level(GeminiModel::Gemini3_5FlashLite), "minimal");
+        for m in [
+            GeminiModel::Gemini3_8Flash,
+            GeminiModel::Gemini3_7Flash,
+            GeminiModel::Gemini4Hydrogen,
+            GeminiModel::Gemini4Neon,
+            GeminiModel::Gemini4Carbon,
+            GeminiModel::Gemini4Argon,
+            GeminiModel::Gemini3_1ProPreview,
+        ] {
+            assert_eq!(level(m), "low");
+        }
+        for m in [GeminiModel::Gemini2_5Flash, GeminiModel::Gemini2_5Pro, GeminiModel::Gemma3] {
+            assert!(m.minimal_thinking_config().is_none());
+        }
+    }
+
+    #[test]
+    fn test_enabled_thinking_config_level_fallback() {
+        let tc = GeminiModel::Gemini4Hydrogen.enabled_thinking_config("xhigh", None).unwrap();
+        assert_eq!(tc.thinking_level.as_deref(), Some("xhigh"));
+        assert_eq!(tc.include_thoughts, Some(true));
+        let tc = GeminiModel::Gemini4Carbon.enabled_thinking_config("xhigh", None).unwrap();
+        assert_eq!(tc.thinking_level.as_deref(), Some("high"));
+        let tc = GeminiModel::Gemini2_5Flash.enabled_thinking_config("high", Some(2048)).unwrap();
+        assert_eq!(tc.thinking_level, None);
+        assert_eq!(tc.thinking_budget, Some(2048));
+        assert!(GeminiModel::Gemma3.enabled_thinking_config("high", None).is_none());
     }
 
     #[test]
@@ -2600,13 +2792,13 @@ mod tests {
             GeminiModel::Gemini3_6Flash,
         ] {
             assert_eq!(
-                model.get_rates_at(0, last_promo_day),
+                model.get_rates_at(0, last_promo_day).unwrap(),
                 (0.75, 3.75),
                 "{:?} should carry intro pricing through 2026-12-31",
                 model
             );
             assert_eq!(
-                model.get_rates_at(0, first_standard_day),
+                model.get_rates_at(0, first_standard_day).unwrap(),
                 (1.50, 7.50),
                 "{:?} should return standard pricing from 2027-01-01",
                 model
@@ -2615,8 +2807,8 @@ mod tests {
 
         // Non-promo models are date-independent
         assert_eq!(
-            GeminiModel::Gemini3_5Flash.get_rates_at(0, last_promo_day),
-            GeminiModel::Gemini3_5Flash.get_rates_at(0, first_standard_day),
+            GeminiModel::Gemini3_5Flash.get_rates_at(0, last_promo_day).unwrap(),
+            GeminiModel::Gemini3_5Flash.get_rates_at(0, first_standard_day).unwrap(),
         );
     }
 
@@ -2770,8 +2962,8 @@ mod tests {
             // Flat pricing: no intro period, no >200K tier.
             for day in [(2026, 11, 20), (2027, 1, 1)] {
                 let day = chrono::NaiveDate::from_ymd_opt(day.0, day.1, day.2).unwrap();
-                assert_eq!(model.get_rates_at(0, day), rates);
-                assert_eq!(model.get_rates_at(500_000, day), rates);
+                assert_eq!(model.get_rates_at(0, day).unwrap(), rates);
+                assert_eq!(model.get_rates_at(500_000, day).unwrap(), rates);
             }
         }
     }
@@ -2830,11 +3022,11 @@ mod tests {
         let first_standard_day = chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap();
 
         assert_eq!(
-            GeminiModel::Gemini3_8Flash.get_rates_at(0, last_promo_day),
+            GeminiModel::Gemini3_8Flash.get_rates_at(0, last_promo_day).unwrap(),
             (0.75, 3.75)
         );
         assert_eq!(
-            GeminiModel::Gemini3_8Flash.get_rates_at(0, first_standard_day),
+            GeminiModel::Gemini3_8Flash.get_rates_at(0, first_standard_day).unwrap(),
             (1.50, 7.50)
         );
 
@@ -2846,7 +3038,7 @@ mod tests {
             cached_content_token_count: None,
         };
         let cost = calculate_cost("gemini-3.8-flash", &usage);
-        let (expected_in, _) = GeminiModel::Gemini3_8Flash.get_rates(0);
+        let (expected_in, _) = GeminiModel::Gemini3_8Flash.get_rates(0).unwrap();
         assert!(
             (cost - expected_in).abs() < 1e-6,
             "Gemini 3.8 Flash Input: Expected ${}, got {}",
@@ -2895,9 +3087,9 @@ mod tests {
         // Intro pricing through 2026-11-30, doubling on 2026-12-01; no >200K tier.
         let last_promo_day = chrono::NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
         let first_standard_day = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
-        assert_eq!(model.get_rates_at(0, last_promo_day), (2.00, 10.00));
-        assert_eq!(model.get_rates_at(500_000, last_promo_day), (2.00, 10.00));
-        assert_eq!(model.get_rates_at(0, first_standard_day), (4.00, 20.00));
+        assert_eq!(model.get_rates_at(0, last_promo_day).unwrap(), (2.00, 10.00));
+        assert_eq!(model.get_rates_at(500_000, last_promo_day).unwrap(), (2.00, 10.00));
+        assert_eq!(model.get_rates_at(0, first_standard_day).unwrap(), (4.00, 20.00));
     }
 
     #[test]
@@ -2908,14 +3100,14 @@ mod tests {
         let first_standard_day = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
         let model = GeminiModel::Gemini4Argon;
 
-        assert_eq!(model.get_rates_at(0, last_promo_day), (2.00, 10.00));
-        assert_eq!(model.get_rates_at(500_000, last_promo_day), (2.00, 10.00));
-        assert_eq!(model.get_rates_at(0, first_standard_day), (4.00, 20.00));
+        assert_eq!(model.get_rates_at(0, last_promo_day).unwrap(), (2.00, 10.00));
+        assert_eq!(model.get_rates_at(500_000, last_promo_day).unwrap(), (2.00, 10.00));
+        assert_eq!(model.get_rates_at(0, first_standard_day).unwrap(), (4.00, 20.00));
 
         // Cached input is 5% of input: $0.10 intro, $0.20 standard.
-        let (input_rate, _) = model.get_rates_at(0, last_promo_day);
+        let (input_rate, _) = model.get_rates_at(0, last_promo_day).unwrap();
         assert!((input_rate * model.cached_input_multiplier() - 0.10).abs() < 1e-9);
-        let (input_rate, _) = model.get_rates_at(0, first_standard_day);
+        let (input_rate, _) = model.get_rates_at(0, first_standard_day).unwrap();
         assert!((input_rate * model.cached_input_multiplier() - 0.20).abs() < 1e-9);
 
         let usage = UsageMetadata {
@@ -2926,7 +3118,7 @@ mod tests {
             cached_content_token_count: Some(500_000),
         };
         let cost = calculate_cost("gemini-4-argon", &usage);
-        let (in_rate, out_rate) = model.get_rates(0);
+        let (in_rate, out_rate) = model.get_rates(0).unwrap();
         let expected = 0.5 * in_rate + 0.5 * in_rate * 0.05 + out_rate;
         assert!(
             (cost - expected).abs() < 1e-6,
@@ -2940,11 +3132,11 @@ mod tests {
     fn test_gemini_3_1_pro_context_length_tiering() {
         // Gemini 3.1 Pro: $2.00/$12.00 <= 200K tokens, $4.00/$18.00 above.
         assert_eq!(
-            GeminiModel::Gemini3_1ProPreview.get_rates(200_000),
+            GeminiModel::Gemini3_1ProPreview.get_rates(200_000).unwrap(),
             (2.00, 12.00)
         );
         assert_eq!(
-            GeminiModel::Gemini3_1ProPreview.get_rates(200_001),
+            GeminiModel::Gemini3_1ProPreview.get_rates(200_001).unwrap(),
             (4.00, 18.00)
         );
     }
@@ -2952,7 +3144,7 @@ mod tests {
     #[test]
     fn test_gemini_3_1_flash_lite_pricing() {
         assert_eq!(
-            GeminiModel::Gemini3_1FlashLite.get_rates(0),
+            GeminiModel::Gemini3_1FlashLite.get_rates(0).unwrap(),
             (0.25, 1.50)
         );
     }
@@ -3064,6 +3256,42 @@ mod tests {
     fn does_not_detect_gemini_429() {
         let body = r#"{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}"#;
         assert!(!crate::llm::is_gemini_thought_signature_error(429, body));
+    }
+
+    #[test]
+    fn missing_signatures_are_filled_and_real_ones_kept() {
+        let call = |sig: Option<&str>| Part::FunctionCall {
+            function_call: FunctionCallPart {
+                name: "search".to_string(),
+                args: serde_json::json!({}),
+            },
+            thought_signature: sig.map(str::to_string),
+        };
+        let mut contents = vec![Content {
+            role: "model".to_string(),
+            parts: vec![call(None), call(Some("")), call(Some("real-sig"))],
+        }];
+        fill_missing_thought_signatures(&mut contents);
+        let sigs: Vec<Option<String>> = contents[0]
+            .parts
+            .iter()
+            .map(|p| match p {
+                Part::FunctionCall { thought_signature, .. } => thought_signature.clone(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sigs,
+            [
+                Some(SKIP_SIGNATURE_VALIDATION.to_string()),
+                Some(SKIP_SIGNATURE_VALIDATION.to_string()),
+                Some("real-sig".to_string()),
+            ]
+        );
+
+        let body = r#"{"error":{"code":400,"message":"Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly","status":"INVALID_ARGUMENT"}}"#;
+        assert!(is_missing_thought_signature_error(body));
+        assert!(!is_missing_thought_signature_error("Invalid thought signature provided."));
     }
 
     #[test]

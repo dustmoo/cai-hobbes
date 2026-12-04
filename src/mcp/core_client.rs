@@ -216,7 +216,8 @@ impl CoreClient {
         ]
     }
     /// The Hobbes tab's read-only view of the person's other conversations
-    /// (`hobbes_tabs`). Deliberately NOT in [`list_tools`](Self::list_tools):
+    /// (`hobbes_tabs`), and `HOBBES_TAB_SEND` into them (`tab_send`).
+    /// Deliberately NOT in [`list_tools`](Self::list_tools):
     /// the prompt builder offers them only to the live Hobbes session
     /// (`hobbes_tabs::tab_tools_offered`), and dispatch refuses them anywhere
     /// else. Fixed descriptions, independent of the `hobbes_read_tabs`
@@ -244,18 +245,40 @@ impl CoreClient {
                     summary and a window of its messages (role, time, text, and tool calls \
                     in short). By default the last 20 messages; pass `before` (a message \
                     number from an earlier read) to page back, and `query` to keep only \
-                    messages containing that text. May need the user's approval.",
+                    messages containing that text. `session_id` \"current\" reads the tab the \
+                    user is working in (last 8 messages by default). May need the user's approval.",
                 serde_json::from_value::<JsonObject>(serde_json::json!({
                         "type": "object",
                         "properties": {
-                            "session_id": { "type": "string", "description": "The conversation's id, from HOBBES_TAB_LIST." },
-                            "last": { "type": "integer", "description": "How many messages to return (default 20, at most 60)." },
+                            "session_id": { "type": "string", "description": "The conversation's id, from HOBBES_TAB_LIST, or \"current\" for the tab the user is working in." },
+                            "last": { "type": "integer", "description": "How many messages to return (default 20, or 8 for \"current\"; at most 60)." },
                             "before": { "type": "integer", "description": "Optional: only messages numbered below this (to page back)." },
                             "query": { "type": "string", "description": "Optional: only messages containing this text (case-insensitive)." }
                         },
                         "required": ["session_id"]
                     })).unwrap_or_default(),
             ).with_title("Read Tab"),
+            Tool::new(
+                crate::hobbes_tabs::TAB_SEND,
+                "Pass a message into one of the user's open tabs (another conversation) and \
+                    bring back that tab's reply. Use it when the user asks you to tell or ask \
+                    one of their tabs something (\"tell this tab to rerun the tests\"). Address \
+                    the tab they are working in with `session_id` \"current\" when they say \
+                    \"this tab\"; otherwise use an id from HOBBES_TAB_LIST. Write `message` as \
+                    their request, in your words, addressed to that conversation. The tab runs \
+                    a turn on it; by default you wait (up to 3 minutes) for its reply. When you \
+                    report back, name the tab by its title, never its id. Only in a turn the \
+                    user started; may be off in Settings.",
+                serde_json::from_value::<JsonObject>(serde_json::json!({
+                        "type": "object",
+                        "properties": {
+                            "session_id": { "type": "string", "description": "The tab's id, from HOBBES_TAB_LIST, or \"current\" for the tab the user is working in." },
+                            "message": { "type": "string", "description": "What to pass on (at most 4,000 characters)." },
+                            "wait": { "type": "boolean", "description": "Wait for the tab's reply (default true). False returns as soon as the message is delivered." }
+                        },
+                        "required": ["session_id", "message"]
+                    })).unwrap_or_default(),
+            ).with_title("Send to Tab"),
         ]
     }
 }

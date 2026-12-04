@@ -418,6 +418,7 @@ fn tool_call_msg(tool_name: &str, response: String, result_summary: Option<Strin
             hold_reason: None,
             hold_rule_key: None,
             risk_reason: None,
+            target_session_id: None,
             read_sources: Vec::new(),
             origin: None,
         }),
@@ -3492,6 +3493,39 @@ fn tab_tools_are_offered_only_in_the_hobbes_session_and_the_setting_stays_out_of
     assert!(asks.volatile["other_tabs"].as_str().unwrap().contains("asks the user first"));
     assert!(!free.volatile["other_tabs"].as_str().unwrap().contains("asks the user first"));
     assert!(!asks.system.contains("other_tabs"));
+
+    // HOBBES_TAB_SEND: offered with them in the Hobbes session only, with
+    // one fixed definition whatever the send setting says; the live note
+    // says whether it may run.
+    let sends = |r: &super::system_context::SystemContextResult| -> Vec<String> {
+        r.tools.iter().filter(|t| t.name == crate::hobbes_tabs::TAB_SEND).map(|t| format!("{t:?}")).collect()
+    };
+    let no_send = Settings { hobbes_send_to_tabs: false, ..Settings::default() };
+    let unsent = PromptBuilder::new(&session, &no_send).build_system_context();
+    assert_eq!(sends(&free).len(), 1);
+    assert_eq!(sends(&free), sends(&unsent));
+    assert_eq!(free.system, unsent.system);
+    assert!(unsent.volatile["other_tabs"].as_str().unwrap().contains("off in Settings"));
+    assert!(sends(&plain).is_empty(), "never in an ordinary chat");
+}
+
+/// The tab the person is working in is a live key of the Hobbes session
+/// only, never in the cached prefix; absent without a line.
+#[test]
+fn the_current_tab_line_is_live_and_hobbes_only() {
+    let session = create_test_session();
+    let settings = Settings::default();
+    let line = Some("[Harness information] The user is working in their tab “t”".to_string());
+    // An ordinary chat: never, even if a caller passed a line.
+    let plain = PromptBuilder::new(&session, &settings).with_current_tab(line.clone()).build_system_context();
+    assert!(!plain.volatile.contains_key("current_tab"));
+
+    crate::system_sessions::set_current(&session.id);
+    let with = PromptBuilder::new(&session, &settings).with_current_tab(line.clone()).build_system_context();
+    let without = PromptBuilder::new(&session, &settings).build_system_context();
+    assert_eq!(with.volatile["current_tab"].as_str(), line.as_deref());
+    assert!(!without.volatile.contains_key("current_tab"));
+    assert_eq!(with.system, without.system, "the cached prefix never carries it");
 }
 
 // =========================================================================

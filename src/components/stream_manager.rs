@@ -756,6 +756,12 @@ impl StreamManagerContext {
                         // so the prompt builder can find the latest round.
                         tool_call.round_id = Some(message_id.to_string());
                         crate::components::builtin_tools::stamp_turn_origin(&mut tool_call, stream_origin);
+                        // HOBBES_TAB_READ / _SEND "current" → the concrete tab
+                        // (in `target_session_id`; the arguments stay as the
+                        // model emitted them), before the call is stored, gated
+                        // or shown for approval, so the approved tab is the one
+                        // acted on (hobbes_tabs).
+                        crate::hobbes_tabs::pin_current_target(&mut tool_call, &session_id, &self.session_state.peek());
 
                         // Multi-profile reach (profile_reach): route a Composio
                         // call to the profile it names (restamped before it is

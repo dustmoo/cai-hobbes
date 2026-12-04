@@ -634,6 +634,21 @@ pub struct Settings {
     /// Read live at every call, so turning it off revokes at once.
     #[serde(default)]
     pub hobbes_read_tabs: bool,
+    /// The Hobbes tab's live context names the tab the person is working in
+    /// by title and project (`current_tab`). A title is that tab's company
+    /// data, so with this on the Hobbes session counts that company as read
+    /// (`current_tab::carry_title`). Off: only the tab's id, profile, state
+    /// and focus recency. On by default (existing installs too). Saved the
+    /// moment it is flipped, like `hobbes_read_tabs`.
+    #[serde(default = "default_true")]
+    pub hobbes_current_tab_title: bool,
+    /// The Hobbes tab may put a message into one of the person's ordinary
+    /// tabs and bring back its reply (`HOBBES_TAB_SEND`, `tab_send`), in a
+    /// turn the person started (typed or spoken; never an unattended one).
+    /// On by default (existing installs too). Saved the moment it is
+    /// flipped and read live at every call, so off revokes at once.
+    #[serde(default = "default_true")]
+    pub hobbes_send_to_tabs: bool,
     /// Also rotate the Hobbes chat once a day at [`Self::hobbes_rotate_at`],
     /// not only when it grows past the size caps (`session_rotation`). Off
     /// by default.
@@ -1075,7 +1090,7 @@ impl Default for ConnectorRoles {
 /// A profile's realtime voice settings.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct VoiceProfile {
-    /// Realtime model id (Gemini: `gemini-3.8-live`). Empty = provider default.
+    /// Realtime model id (Gemini: `gemini-4-live`). Empty = provider default.
     #[serde(default)]
     pub model: String,
     /// Provider voice name (Gemini: "Kore", "Puck", ...). `None` = default.
@@ -1196,7 +1211,7 @@ pub fn realtime_capable(instance: &ProviderInstance) -> bool {
 /// The realtime model a voice profile uses when none is set.
 pub fn default_realtime_model(provider: LlmProvider) -> Option<&'static str> {
     match provider {
-        LlmProvider::Gemini => Some("gemini-3.8-live"),
+        LlmProvider::Gemini => Some(crate::voice::gemini_live::GEMINI_4_LIVE),
         _ => None,
     }
 }
@@ -1436,6 +1451,8 @@ impl Default for Settings {
             terminal_enabled: false,
             heartbeat_enabled: false,
             hobbes_read_tabs: false,
+            hobbes_current_tab_title: true,
+            hobbes_send_to_tabs: true,
             // Fresh installs get it from `default_model_slots`.
             gemini_4_carbon_slot_seeded: true,
             gemini_4_nov_slots_seeded: true,
@@ -3953,6 +3970,24 @@ mod tests {
     }
 
     #[test]
+    fn send_to_tabs_defaults_on_for_existing_installs() {
+        assert!(Settings::default().hobbes_send_to_tabs);
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        v.as_object_mut().unwrap().remove("hobbes_send_to_tabs");
+        let old: Settings = serde_json::from_value(v).unwrap();
+        assert!(old.hobbes_send_to_tabs);
+    }
+
+    #[test]
+    fn current_tab_title_defaults_on_for_existing_installs() {
+        assert!(Settings::default().hobbes_current_tab_title);
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        v.as_object_mut().unwrap().remove("hobbes_current_tab_title");
+        let old: Settings = serde_json::from_value(v).unwrap();
+        assert!(old.hobbes_current_tab_title);
+    }
+
+    #[test]
     fn gemini_4_hydrogen_and_neon_are_offered_slots_once() {
         let mut settings = Settings { gemini_4_nov_slots_seeded: false, ..Settings::default() };
         settings.gemini_config.model_slots =
@@ -4268,7 +4303,7 @@ mod allowed_model_tests {
         let s = test_delegation_settings();
         let p = pairs(&s);
         let expect: Vec<(String, String)> = [
-            ("Claude", "claude-fable-5-1"),
+            ("Claude", "claude-fable-5-2"),
             ("Claude", "claude-haiku-5-5"),
             ("Claude", "claude-opus-5-5"),
             ("Claude", "claude-sonnet-5-5"),
@@ -4287,7 +4322,7 @@ mod allowed_model_tests {
         assert_eq!(s.allowed_models(), s.allowed_models());
         assert_eq!(
             allowed_models_listing(&s.allowed_models()),
-            "Claude: claude-fable-5-1, claude-haiku-5-5, claude-opus-5-5, claude-sonnet-5-5; \
+            "Claude: claude-fable-5-2, claude-haiku-5-5, claude-opus-5-5, claude-sonnet-5-5; \
              Local: qwen-3.6"
         );
     }
@@ -4312,7 +4347,7 @@ mod allowed_model_tests {
 
         // Errors list what is allowed; never a silent fallback.
         let e = s.resolve_model_choice(None, Some("gpt-9")).unwrap_err();
-        assert!(e.contains("gpt-9") && e.contains("Claude: claude-fable-5-1"), "{e}");
+        assert!(e.contains("gpt-9") && e.contains("Claude: claude-fable-5-2"), "{e}");
         let e = s.resolve_model_choice(Some("Bedrock"), Some("claude-haiku-5-5")).unwrap_err();
         assert!(e.contains("unknown connector 'Bedrock'") && e.contains("allowed:"), "{e}");
         let e = s.resolve_model_choice(Some("Local"), Some("claude-haiku-5-5")).unwrap_err();

@@ -65,7 +65,13 @@ pub fn evaluate<'a>(
             return false;
         }
         if let Some(rule_tool) = rule.tool.as_deref() {
-            if rule_tool != tool {
+            // A rule for a tool also covers that tool run through
+            // `COMPOSIO_EXECUTE_TOOL` on the same server: it is the same
+            // call (`profile_flow::execute_target`, what the dispatcher runs).
+            let wrapped = tool == crate::mcp::manager::profile_flow::EXECUTE_TOOL
+                && crate::mcp::manager::profile_flow::execute_target(args)
+                    .is_some_and(|(inner, _)| inner.trim() == rule_tool);
+            if rule_tool != tool && !wrapped {
                 return false;
             }
         }
@@ -106,6 +112,19 @@ mod tests {
             project_id: project.map(str::to_string),
             created_at: Utc::now(),
         }
+    }
+
+    #[test]
+    fn a_tool_rule_covers_the_same_tool_run_through_the_composio_wrapper() {
+        let rules = vec![rule("composio-native:A", Some("GMAIL_FETCH_EMAILS"), None, None)];
+        let ctx = TrustCtx { project_id: None };
+        let wrapped = |inner: &str| serde_json::json!({"tool_name": inner, "arguments": {}});
+        let hit = |server: &str, tool: &str, args: &serde_json::Value| evaluate(&rules, server, tool, args, &ctx).is_some();
+        assert!(hit("composio-native:A", "GMAIL_FETCH_EMAILS", &serde_json::json!({})));
+        assert!(hit("composio-native:A", "COMPOSIO_EXECUTE_TOOL", &wrapped("GMAIL_FETCH_EMAILS")));
+        assert!(!hit("composio-native:A", "COMPOSIO_EXECUTE_TOOL", &wrapped("GMAIL_SEND_EMAIL")));
+        assert!(!hit("composio-native:B", "COMPOSIO_EXECUTE_TOOL", &wrapped("GMAIL_FETCH_EMAILS")));
+        assert!(!hit("composio-native:A", "OTHER_WRAPPER", &wrapped("GMAIL_FETCH_EMAILS")));
     }
 
     #[test]

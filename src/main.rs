@@ -59,6 +59,8 @@ mod session_rotation;
 mod system_sessions;
 mod hobbes_session;
 mod hobbes_tabs;
+mod current_tab;
+mod tab_send;
 mod tab_list;
 mod tab_tidy;
 #[cfg(test)]
@@ -2241,6 +2243,15 @@ fn app() -> Element {
         }
     });
     use_context_provider(|| SessionIdContext(current_session_id));
+    // The tab the person is working in, for the Hobbes tab (current_tab):
+    // every change of the displayed session or of whether the Planner /
+    // Fleet hides the chat (the chat is then not in focus), and the first
+    // run seeds it. Window focus arrives through the wry handler below.
+    use_effect(move || {
+        let id = current_session_id.read().clone();
+        let chat_shown = !*planner_active.read() && !*fleet_active.read();
+        crate::current_tab::note_active(&id, chat_shown);
+    });
 
     // ── Agent-time budget tick ───────────────────────────────────────────────
     // While a lease is held, re-check today's minutes and spend every 30 s and
@@ -2886,6 +2897,7 @@ fn app() -> Element {
             // already reading: the tab active in the focused window.
             if let WindowEvent::Focused(focused) = event {
                 crate::voice::controller::set_app_focused(*focused);
+                crate::current_tab::note_focus(*focused);
             }
             if let WindowEvent::Resized(new_size) = event {
                 last_known_size.set(*new_size);

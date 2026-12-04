@@ -862,7 +862,7 @@ pub(crate) mod tests {
                 let mut args = args;
                 args["todo_id"] = serde_json::Value::String(id.clone());
                 let err = handle_dispatch(ctx, &args, &spawner, None).unwrap_err();
-                assert!(err.contains(needle) && err.contains("Claude: claude-fable-5-1"), "{err}");
+                assert!(err.contains(needle) && err.contains("Claude: claude-fable-5-2"), "{err}");
                 assert!(ctx.session_state.peek().sessions.is_empty(), "no tab opened");
                 let t = ctx.planner.peek().todo(&id).cloned().unwrap();
                 assert_eq!((t.lane, t.linked_fleet_session), (Lane::Human, None));
