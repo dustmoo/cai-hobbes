@@ -113,7 +113,8 @@ cpal = "0.15"
 macos-accessibility-client = { workspace = true }
 security-framework = "2.11.0"
 # Biometric authentication (Touch ID) support via LAContext
-objc2 = "0.6"
+# "exception": catch Objective-C exceptions (AVAudioEngine throws on a vanished device) instead of aborting.
+objc2 = { version = "0.6", features = ["exception"] }
 objc2-local-authentication = "0.3"
 objc2-foundation = "0.3"
 block2 = "0.6"
