@@ -1,6 +1,6 @@
-# Hobbes v0.14.4 — Hobbes knows the tab you're in
+# Hobbes v0.14.4 — Hobbes knows the tab you're in, and voice moves to Gemini 4 Live
 
-Hobbes can now see which tab you're working in and pass a message into it for you, by typing or by voice. This version also adds the newest Claude and GPT models and corrects several costs. If you are coming from v0.13, everything below is new.
+Hobbes can now see which tab you're working in and pass a message into it for you, by typing or by voice. Voice now runs on Google's new Gemini 4 Live model. This version also adds the newest Claude and GPT models, corrects several costs, and asks for permission less often. If you are coming from v0.13, everything below is new.
 
 ## ✨ New in v0.14.4
 
@@ -8,8 +8,9 @@ Hobbes can now see which tab you're working in and pass a message into it for yo
 - **Send a message into a tab.** Ask Hobbes to "tell this tab to rerun the tests" and it passes your request into that tab and brings back the reply. It only does this when you ask, never on Heartbeat or timer turns, and only into tabs you have open. Turn it off in Settings → Hobbes.
 - **Claude Fable 5.2 and GPT-6.2.** Fable 5.2 is in the default Claude slots for new connectors; on an existing one, type `claude-fable-5-2` into a slot. GPT-6.2 Astra and Sol now show their cost.
 - **Gemini 4 Hydrogen is the default** for new Gemini connectors. It works on Google's free tier.
-- **Voice runs on Gemini 4 Live.** Google's new voice model answers noticeably faster and is now the default for voice. If your key can't open it yet, Hobbes uses Gemini 3.8 Live as before. A model you typed yourself in Settings → Hobbes → Voice is left alone.
-- **Many more voices.** "More voices" in Settings → Hobbes → Voice loads Google's full voice list, which you can filter and sample like the built-in thirty.
+- **Voice runs on Gemini 4 Live.** Google's new voice model, released this week, is now the default for voice. If your key can't open it yet, Hobbes uses Gemini 3.8 Live as before. Nothing to change: a voice profile set to "Default" moves over on its own.
+- **Pick the voice model from a list.** Realtime model in Settings → Hobbes → Voice is now a pull-down instead of a text box. Translation-only models are left out, since they can't hold a conversation; if one was saved, Hobbes uses the default and says so.
+- **More voices.** "More voices" asks Google for the voices available to your key and adds any beyond the built-in thirty, with the same filter and sample buttons. Samples are now taken from the model you have selected.
 - **"Thinking off" means off for Gemini.** With thinking turned off, Hobbes now asks Gemini 3 and 4 for their lowest thinking level. Before, they stayed at their default, which was slower and cost more.
 
 ## 🐛 Fixed in v0.14.4
@@ -19,7 +20,7 @@ Hobbes can now see which tab you're working in and pass a message into it for yo
 - **No more guessed prices.** A Gemini model Hobbes has no price for now shows no cost instead of a made-up low one.
 - **More OpenAI models show a cost:** GPT-5.2, GPT-5.2 Pro, GPT-5.1 and o3-pro. GPT-5.4 now includes the surcharge on very long prompts.
 - **Claude Sonnet 4.5 is gone from the model list.** Anthropic has retired it. Chats that used it keep their history and costs.
-
+- **A crash after waking from sleep.** If the Mac slept while Hobbes was getting ready to speak, the audio system could fail on wake and take Hobbes down with it. Hobbes now recovers and sets the audio up again.
 - **Fewer permission prompts on Heartbeat turns.** When Hobbes woke on its own, it asked before every Composio call made through the generic "execute tool" route, including plain reads such as fetching an email, and "Always allow" made no difference. Reads now run without asking; anything that sends, posts or changes something still asks.
 - **"Always allow" clears the other prompts it covers.** Ticking it on one prompt now also approves the matching calls already waiting in that chat, and a rule for a tool covers the same tool run through Composio's "execute tool" route.
 - **Planner rows fit a narrow planner.** The buttons that appear on hover no longer cover the title and project; "Hand to Hobbes" is now the tiger icon.
