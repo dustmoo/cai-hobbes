@@ -1,3 +1,30 @@
+# Hobbes v0.14.5 — GPT-6.3 Astra
+
+OpenAI released GPT-6.3 Astra today, and Hobbes now supports it with its cost shown. Nothing else changes from v0.14.4. If you are coming from v0.13, the v0.14 highlights are below.
+
+## ✨ New in v0.14.5
+
+- **GPT-6.3 Astra.** Set `gpt-6.3-astra` as the model on an OpenAI connector. Hobbes uses its full 1.05M-token context and shows what each turn costs: $8 per million input tokens, $0.40 cached and $40 output, with OpenAI's higher rate on prompts over 272K tokens. Its new video and day-long reasoning features are not used by Hobbes yet.
+
+## ✨ New in v0.14.4
+
+- **Hobbes knows your current tab** and can pass a message into it for you, by typing or by voice.
+- **Voice runs on Gemini 4 Live**, with the voice model picked from a list.
+- **Claude Fable 5.2, GPT-6.2 and Gemini 4 Hydrogen**, with several costs corrected.
+- **Fewer permission prompts** on Heartbeat turns, and a fix for a crash after waking from sleep.
+
+The full list is in the [v0.14.4 release](https://github.com/dustmoo/cai-hobbes/releases/tag/v0.14.4).
+
+## ✨ New in v0.14
+
+- **Talk to Hobbes.** Tap the voice hotkey to talk hands-free, or hold it to push-to-talk. Hobbes answers out loud, you can interrupt it, and it hands real work to its full chat and tells you the result when it's ready.
+- **The Fleet is free.** Watch your Claude Code sessions from Settings → Fleet → Connect Claude Code.
+- **One Hobbes tab.** Heartbeat, voice and your own messages share one chat, marked with the pixel tiger.
+- **Every tab can use all your Composio profiles.** Hobbes asks before content read in one profile is sent or written into another.
+- **Gemini 4.** Carbon, Neon and Hydrogen, each with a 1M-token context.
+
+The full v0.14.0 list is in the [v0.14.0 release](https://github.com/dustmoo/cai-hobbes/releases/tag/v0.14.0).
+
 # Hobbes v0.14.4 — Hobbes knows the tab you're in, and voice moves to Gemini 4 Live
 
 Hobbes can now see which tab you're working in and pass a message into it for you, by typing or by voice. Voice now runs on Google's new Gemini 4 Live model. This version also adds the newest Claude and GPT models, corrects several costs, and asks for permission less often. If you are coming from v0.13, everything below is new.
