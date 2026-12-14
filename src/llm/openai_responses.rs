@@ -45,24 +45,52 @@ pub fn is_responses_family(model: &str) -> bool {
 }
 
 /// The reasoning efforts `model` accepts, lowest first; empty when Hobbes
-/// doesn't know the model takes one. From OpenAI's model pages (2026-12-14):
-/// the Astra line takes `low` … `max` and rejects `none` with a 400; Terra and
-/// Luna also take `none`. Other GPT-6 / GPT-5 / o-series models get the three
-/// values every reasoning model accepts.
+/// doesn't know the model takes one. Read from each model's page on
+/// developers.openai.com on 2026-12-14. Two rows are inferred: gpt-6.2-astra
+/// (its page says only that `none` is rejected; given the other Astra list)
+/// and gpt-6.2-sol (from the models index card). Models without a page
+/// (cyber, rosalind) and ones Hobbes doesn't know get `low`/`medium`/`high`.
 pub fn reasoning_efforts(model: &str) -> &'static [&'static str] {
+    const LOW_TO_MAX: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+    const NONE_TO_MAX: &[&str] = &["none", "low", "medium", "high", "xhigh", "max"];
+    const NONE_TO_XHIGH: &[&str] = &["none", "low", "medium", "high", "xhigh"];
+    const PRO: &[&str] = &["medium", "high", "xhigh"];
+    const BASIC: &[&str] = &["low", "medium", "high"];
+    // Most specific prefix first.
+    const TABLE: &[(&str, &[&str])] = &[
+        ("gpt-6.3-astra", LOW_TO_MAX),
+        ("gpt-6.2-astra", LOW_TO_MAX),
+        ("gpt-6.2-sol", LOW_TO_MAX),
+        ("gpt-6.1-sol", LOW_TO_MAX),
+        ("gpt-6.1-terra", NONE_TO_MAX),
+        ("gpt-6-astra", LOW_TO_MAX),
+        ("gpt-6-sol", NONE_TO_MAX),
+        ("gpt-6-luna", NONE_TO_MAX),
+        ("gpt-5.6-sol", NONE_TO_MAX),
+        ("gpt-5.6-terra", NONE_TO_MAX),
+        ("gpt-5.6-luna", NONE_TO_MAX),
+        ("gpt-5.5-pro", PRO),
+        ("gpt-5.5-cyber", BASIC),
+        ("gpt-5.5", NONE_TO_XHIGH),
+        ("gpt-5.4-pro", PRO),
+        ("gpt-5.4", NONE_TO_XHIGH),
+        ("gpt-5.2-pro", PRO),
+        ("gpt-5.2", NONE_TO_XHIGH),
+        ("gpt-5.1", &["none", "low", "medium", "high"]),
+    ];
     let m = model.trim();
     if !is_responses_family(m) {
         return &[];
     }
-    if m.starts_with("gpt-6") {
-        if m.contains("-astra") {
-            return &["low", "medium", "high", "xhigh", "max"];
-        }
-        if m.contains("-terra") || m.contains("-luna") {
-            return &["none", "low", "medium", "high", "xhigh", "max"];
-        }
+    if let Some((_, levels)) = TABLE.iter().find(|(prefix, _)| m.starts_with(prefix)) {
+        return levels;
     }
-    &["low", "medium", "high"]
+    // A GPT-6 release newer than the table: every Astra and Sol so far takes
+    // `low` … `max`.
+    if m.starts_with("gpt-6") && (m.contains("-astra") || m.contains("-sol")) {
+        return LOW_TO_MAX;
+    }
+    BASIC
 }
 
 /// The effort to send for `model`: the saved one when the model accepts it,
@@ -1179,6 +1207,16 @@ mod tests {
         // Not a reasoning model.
         assert!(req("gpt-4o", "high", false).get("reasoning").is_none());
         assert!(reasoning_efforts("llama3").is_empty());
+        // Lists read from OpenAI's model pages.
+        assert_eq!(reasoning_efforts("gpt-6.2-sol"), ["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(reasoning_efforts("gpt-6-sol")[0], "none");
+        assert_eq!(reasoning_efforts("gpt-5.5-pro"), ["medium", "high", "xhigh"]);
+        assert_eq!(reasoning_efforts("gpt-5.4-mini"), ["none", "low", "medium", "high", "xhigh"]);
+        assert_eq!(reasoning_efforts("gpt-5.1"), ["none", "low", "medium", "high"]);
+        assert_eq!(reasoning_efforts("gpt-6-cyber"), ["low", "medium", "high"]);
+        // A newer Astra than the table knows.
+        assert_eq!(reasoning_efforts("gpt-6.4-astra"), ["low", "medium", "high", "xhigh", "max"]);
+        assert!(req("gpt-5.5-pro", "low", false).get("reasoning").is_none());
     }
 
     #[test]
