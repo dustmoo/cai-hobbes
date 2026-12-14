@@ -1,10 +1,11 @@
-# Hobbes v0.14.5 — GPT-6.3 Astra
+# Hobbes v0.14.5 — GPT-6.3 Astra, and a thinking level for OpenAI models
 
-OpenAI released GPT-6.3 Astra today, and Hobbes now supports it with its cost shown. Nothing else changes from v0.14.4. If you are coming from v0.13, the v0.14 highlights are below.
+OpenAI released GPT-6.3 Astra today, and Hobbes now supports it with its cost shown. You can also choose how hard OpenAI's reasoning models think. If you are coming from v0.13, the v0.14 highlights are below.
 
 ## ✨ New in v0.14.5
 
 - **GPT-6.3 Astra.** Set `gpt-6.3-astra` as the model on an OpenAI connector. Hobbes uses its full 1.05M-token context and shows what each turn costs: $8 per million input tokens, $0.40 cached and $40 output, with OpenAI's higher rate on prompts over 272K tokens. Its new video and day-long reasoning features are not used by Hobbes yet.
+- **Thinking level for OpenAI models.** An OpenAI connector on a reasoning model (GPT-6, GPT-5, o-series) now has a Thinking Level in Settings, offering the levels that model accepts: up to `max` on the Astra models. "Model default" leaves the choice to OpenAI, as before. Before this, Hobbes had no way to ask for more or less thinking.
 
 ## ✨ New in v0.14.4
 

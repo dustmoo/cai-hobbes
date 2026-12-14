@@ -44,6 +44,57 @@ pub fn is_responses_family(model: &str) -> bool {
         || m.starts_with("o4")
 }
 
+/// The reasoning efforts `model` accepts, lowest first; empty when Hobbes
+/// doesn't know the model takes one. From OpenAI's model pages (2026-12-14):
+/// the Astra line takes `low` … `max` and rejects `none` with a 400; Terra and
+/// Luna also take `none`. Other GPT-6 / GPT-5 / o-series models get the three
+/// values every reasoning model accepts.
+pub fn reasoning_efforts(model: &str) -> &'static [&'static str] {
+    let m = model.trim();
+    if !is_responses_family(m) {
+        return &[];
+    }
+    if m.starts_with("gpt-6") {
+        if m.contains("-astra") {
+            return &["low", "medium", "high", "xhigh", "max"];
+        }
+        if m.contains("-terra") || m.contains("-luna") {
+            return &["none", "low", "medium", "high", "xhigh", "max"];
+        }
+    }
+    &["low", "medium", "high"]
+}
+
+/// The effort to send for `model`: the saved one when the model accepts it,
+/// otherwise none, so a level saved for one model never fails another.
+pub fn effort_for(model: &str, saved: &str) -> Option<&'static str> {
+    let saved = saved.trim();
+    reasoning_efforts(model).iter().copied().find(|e| *e == saved)
+}
+
+/// The reasoning effort OpenAI says a response ran at (`response.reasoning.effort`
+/// on `response.created` / `response.completed`).
+fn reported_effort(event: &Value) -> Option<&str> {
+    event.get("response")?.get("reasoning")?.get("effort")?.as_str()
+}
+
+/// Log, once per model and effort, the effort OpenAI reports. With no effort
+/// chosen in Settings this is the model's own default, which OpenAI's docs
+/// don't state for every model.
+fn note_reported_effort(model: &str, sent: Option<&str>, reported: &str) {
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let key = format!("{model}/{reported}/{}", sent.unwrap_or(""));
+    let Ok(mut seen) = SEEN.lock() else { return };
+    if seen.contains(&key) {
+        return;
+    }
+    seen.push(key);
+    match sent {
+        Some(sent) => tracing::info!("OpenAI: {model} ran at reasoning effort {reported} (asked for {sent})"),
+        None => tracing::info!("OpenAI: {model} ran at reasoning effort {reported} (its default; none set)"),
+    }
+}
+
 fn endpoint_is_openai(endpoint: &str) -> bool {
     endpoint.contains("api.openai.com")
 }
@@ -246,8 +297,17 @@ impl OpenAiResponsesConnector {
         }
         // Opt into reasoning summaries so the thinking UI has something to show.
         // (Raw reasoning tokens are never exposed by the API — only summaries.)
+        let mut reasoning = serde_json::Map::new();
         if self.config.thinking_enabled {
-            request["reasoning"] = json!({ "summary": "auto" });
+            reasoning.insert("summary".into(), json!("auto"));
+        }
+        // The effort is independent of the summary switch: a model reasons
+        // whether or not its summary is shown.
+        if let Some(effort) = effort_for(&self.config.model, &self.config.reasoning_effort) {
+            reasoning.insert("effort".into(), json!(effort));
+        }
+        if !reasoning.is_empty() {
+            request["reasoning"] = Value::Object(reasoning);
         }
 
         if self.config.model.is_empty() {
@@ -600,6 +660,14 @@ impl LlmConnector for OpenAiResponsesConnector {
                 let Ok(value) = serde_json::from_str::<Value>(data) else {
                     continue;
                 };
+
+                if let Some(reported) = reported_effort(&value) {
+                    note_reported_effort(
+                        &self.config.model,
+                        effort_for(&self.config.model, &self.config.reasoning_effort),
+                        reported,
+                    );
+                }
 
                 match classify_event(&value) {
                     RespEvent::TextDelta(text) => {
@@ -1076,6 +1144,49 @@ mod tests {
         c.thinking_enabled = true;
         let on = OpenAiResponsesConnector::new(c).to_responses_request(&prompt, true);
         assert_eq!(on["reasoning"], json!({ "summary": "auto" }));
+    }
+
+    #[test]
+    fn reasoning_effort_sent_only_when_the_model_accepts_it() {
+        let prompt = LlmPrompt {
+            system: None,
+            system_volatile_offset: None,
+            turn_scoped: Vec::new(),
+            history_rewritten: false,
+            messages: vec![],
+            tools: vec![],
+        };
+        let req = |model: &str, effort: &str, thinking: bool| {
+            let mut c = cfg("https://api.openai.com/v1", model, ApiStyle::Auto);
+            c.reasoning_effort = effort.to_string();
+            c.thinking_enabled = thinking;
+            OpenAiResponsesConnector::new(c).to_responses_request(&prompt, true)
+        };
+        // Nothing chosen: no effort named, the model's default applies.
+        assert!(req("gpt-6.3-astra", "", false).get("reasoning").is_none());
+        // Chosen, with and without the summary switch.
+        assert_eq!(req("gpt-6.3-astra", "high", false)["reasoning"], json!({ "effort": "high" }));
+        assert_eq!(
+            req("gpt-6.3-astra", "max", true)["reasoning"],
+            json!({ "summary": "auto", "effort": "max" })
+        );
+        // Astra rejects `none` with a 400; Luna takes it.
+        assert!(req("gpt-6.3-astra", "none", false).get("reasoning").is_none());
+        assert_eq!(req("gpt-6-luna", "none", false)["reasoning"], json!({ "effort": "none" }));
+        // A level saved for Astra isn't sent to a model that may not take it.
+        assert!(req("gpt-5.5", "max", false).get("reasoning").is_none());
+        assert_eq!(req("gpt-5.5", "high", false)["reasoning"], json!({ "effort": "high" }));
+        // Not a reasoning model.
+        assert!(req("gpt-4o", "high", false).get("reasoning").is_none());
+        assert!(reasoning_efforts("llama3").is_empty());
+    }
+
+    #[test]
+    fn reported_effort_is_read_from_the_response() {
+        let ev = json!({ "type": "response.created", "response": { "reasoning": { "effort": "medium", "summary": null } } });
+        assert_eq!(reported_effort(&ev), Some("medium"));
+        assert_eq!(reported_effort(&json!({ "type": "response.output_text.delta", "delta": "x" })), None);
+        assert_eq!(reported_effort(&json!({ "response": { "reasoning": { "effort": null } } })), None);
     }
 
     // ── Stream event classification ──────────────────────────────────────────

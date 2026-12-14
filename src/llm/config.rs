@@ -238,6 +238,13 @@ pub struct OpenAiCompatConfig {
     #[serde(default)]
     pub thinking_enabled: bool,
 
+    /// Reasoning effort for OpenAI reasoning models (`low` … `max`). Empty
+    /// means the request names none and the model's own default applies.
+    /// Sent only when the model accepts the value, see
+    /// `openai_responses::reasoning_efforts`.
+    #[serde(default)]
+    pub reasoning_effort: String,
+
     /// Maximum context window in tokens. Auto-populated from model discovery
     /// (vLLM's max_model_len, Ollama's num_ctx). User-overridable in settings.
     /// None = no enforcement (backwards-compatible, safe for Gemini's 1M+ context).
@@ -283,6 +290,7 @@ impl Default for OpenAiCompatConfig {
             model_slots: default_empty_model_slots(),
             tools_enabled: false,
             thinking_enabled: false,
+            reasoning_effort: String::new(),
             max_context_tokens: None,
             context_tuning: ContextTuningPreset::default(),
             watch_words_enabled: false,

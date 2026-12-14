@@ -928,6 +928,59 @@ pub(in super::super) fn GeneralTab(
                                         }
                                     }
 
+                                    // Thinking level, for OpenAI reasoning models
+                                    {
+                                        let (model, uses_responses) = {
+                                            let s = local_settings.read();
+                                            let c = &s.openai_compat_config;
+                                            (c.model.clone(), crate::llm::openai_responses::should_use_responses(c, &c.model))
+                                        };
+                                        let levels: &[&str] = if uses_responses {
+                                            crate::llm::openai_responses::reasoning_efforts(&model)
+                                        } else {
+                                            &[]
+                                        };
+                                        let saved = local_settings.read().openai_compat_config.reasoning_effort.clone();
+                                        let saved_fits = saved.is_empty() || levels.contains(&saved.as_str());
+                                        rsx! {
+                                            if !levels.is_empty() {
+                                                div {
+                                                    class: "mb-4 pt-2",
+                                                    label { class: "block text-sm font-medium text-fg-muted mb-1", "Thinking Level" }
+                                                    select {
+                                                        class: "mt-1 block w-full px-3 py-2 bg-input border border-primary-600 rounded-md text-sm shadow-sm",
+                                                        onchange: move |event| {
+                                                            // "default" is a marker: an empty option value would send its label.
+                                                            let v = event.value();
+                                                            local_settings.write().openai_compat_config.reasoning_effort =
+                                                                if v == "default" { String::new() } else { v };
+                                                        },
+                                                        option {
+                                                            value: "default",
+                                                            selected: saved.is_empty() || !saved_fits,
+                                                            "Model default"
+                                                        }
+                                                        for level in levels.iter() {
+                                                            option {
+                                                                value: "{level}",
+                                                                selected: saved == *level,
+                                                                "{level}"
+                                                            }
+                                                        }
+                                                    }
+                                                    p {
+                                                        class: "text-xs text-fg-muted mt-1",
+                                                        if saved_fits {
+                                                            "How hard {model} thinks before answering. Higher levels are slower and cost more. \"Model default\" leaves the choice to OpenAI."
+                                                        } else {
+                                                            "{model} doesn't take the saved level \"{saved}\", so it runs at its default."
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     // Watch Words (Auto-Recovery) Section
                                     div {
                                         class: "mb-4 pt-2",
