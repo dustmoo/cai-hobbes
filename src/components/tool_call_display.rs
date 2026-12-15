@@ -877,7 +877,7 @@ pub fn PermissionPrompt(props: PermissionPromptProps) -> Element {
                 if always_asks || risk_held {
                     p { class: "text-xs text-yellow-200/70", "Hobbes asks every time for this one; it can't be set to always allow." }
                 } else if unattended_held {
-                    p { class: "text-xs text-yellow-200/70", "Hobbes started this turn on its own, so it asks before anything that acts outside Hobbes. Reads run without asking." }
+                    p { class: "text-xs text-yellow-200/70", "Hobbes started this turn on its own, so it asks every time for this one." }
                 }
                 // Trust-rule authoring at the moment of decision (the skill
                 // prompt's remember-choice idiom). Never for a flow hold:

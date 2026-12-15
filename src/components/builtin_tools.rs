@@ -283,10 +283,10 @@ pub fn stamp_turn_origin(tool_call: &mut ToolCall, origin: crate::session::TurnO
 /// dispatch and `use_mcp_tool`'s permission check. Trust follows the turn,
 /// not the session: a no-op for every call but one minted by an unattended
 /// turn (a Heartbeat wake, [`effective_origin`]); there, the agent-time
-/// scope rules apply (`heartbeat::trust`): Allow proceeds, NeedsApproval is
-/// held as a `PermissionRequest` without consulting trust rules or
-/// always-allow (`ForceApproval`; runs once the user approves), Deny is
-/// refused. On the resume path the call's own stamp is read, so an approval
+/// scope rules apply (`heartbeat::trust`): Allow proceeds; an outside tool
+/// that isn't a plain read proceeds to the normal permission flow (trust
+/// rules, always-allow, or a prompt); Hobbes' own held built-ins are held as
+/// a `PermissionRequest` every time (`ForceApproval`); Deny is refused. On the resume path the call's own stamp is read, so an approval
 /// keeps the rules of the turn that raised it.
 pub fn heartbeat_gate(
     tool_call: &ToolCall,
@@ -1377,7 +1377,9 @@ mod tests {
             };
             // A Heartbeat wake's turn: the strict, unattended rules.
             assert!(matches!(gate(TurnOrigin::Heartbeat, "HOBBES_TODO_CREATE"), AgentTimeGate::Refuse(_)));
-            assert_eq!(gate(TurnOrigin::Heartbeat, "gmail_send_email"), AgentTimeGate::ForceApproval);
+            // An outside tool: the normal permission flow, as on a typed turn.
+            assert_eq!(gate(TurnOrigin::Heartbeat, "gmail_send_email"), AgentTimeGate::Proceed);
+            assert_eq!(gate(TurnOrigin::Heartbeat, "HOBBES_PROJECT_MERGE"), AgentTimeGate::ForceApproval);
             assert_eq!(gate(TurnOrigin::Heartbeat, "HOBBES_TODO_LIST"), AgentTimeGate::Proceed);
             // The person's turn in the same session: the normal flow (the
             // permission system and the cross-company hold still apply).

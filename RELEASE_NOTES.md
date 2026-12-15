@@ -7,6 +7,10 @@ OpenAI released GPT-6.3 Astra today, and Hobbes now supports it with its cost sh
 - **GPT-6.3 Astra.** Set `gpt-6.3-astra` as the model on an OpenAI connector. Hobbes uses its full 1.05M-token context and shows what each turn costs: $8 per million input tokens, $0.40 cached and $40 output, with OpenAI's higher rate on prompts over 272K tokens. Its new video and day-long reasoning features are not used by Hobbes yet.
 - **Thinking level for OpenAI models.** An OpenAI connector on a reasoning model (GPT-6, GPT-5, o-series) now has a Thinking Level in Settings, offering the levels OpenAI lists for that model: up to `max` on GPT-6 and GPT-5.6, `xhigh` on GPT-5.5 and earlier. "Model default" leaves the choice to OpenAI, as before. Before this, Hobbes had no way to ask for more or less thinking.
 
+## 🐛 Fixed in v0.14.5
+
+- **Heartbeat turns follow your permission rules.** When Hobbes woke on its own, it stopped to ask before every outside tool it didn't recognise as a plain read, even one you had set to "always allow", and even harmless ones such as looking up a Composio app. Those calls now go through the same rules as a turn you typed: allowed if you've allowed them, asked otherwise. Starting a worker still asks every time, and destructive calls are still refused on a turn you didn't start.
+
 ## ✨ New in v0.14.4
 
 - **Hobbes knows your current tab** and can pass a message into it for you, by typing or by voice.

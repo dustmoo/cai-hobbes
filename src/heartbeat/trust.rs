@@ -45,7 +45,13 @@ pub enum HeartbeatVerdict {
     Refuse(String),
 }
 
-/// The gate decision. `user_approved` is the approval-resume path: a call
+/// The gate decision. An outside tool (MCP, Composio, terminal) that isn't a
+/// plain read goes to the normal permission flow, the same one a typed turn
+/// uses: the person's trust rules and "always allow" decide, and it asks
+/// when none covers the call. Only Hobbes' own held built-ins
+/// (`HOBBES_DISPATCH`, `HOBBES_PROJECT_MERGE`) ask every time. A wake that
+/// had to stop for every call a rule already allows could do nothing on its
+/// own. `user_approved` is the approval-resume path: a call
 /// held for approval was approved by the person and runs; Deny never runs,
 /// approved or not (a call can't have been held for a Deny, but a resumed
 /// call is re-checked anyway).
@@ -60,7 +66,9 @@ pub fn gate_verdict(
     }
     match heartbeat_scope(tool, args) {
         ScopeVerdict::Allow => HeartbeatVerdict::Proceed,
-        ScopeVerdict::NeedsApproval if user_approved => HeartbeatVerdict::Proceed,
+        ScopeVerdict::NeedsApproval if user_approved || !tool.starts_with("HOBBES_") => {
+            HeartbeatVerdict::Proceed
+        }
         ScopeVerdict::NeedsApproval => HeartbeatVerdict::ForceApproval,
         ScopeVerdict::Deny => HeartbeatVerdict::Refuse(format!(
             "'{tool}' is out of scope for the Heartbeat and was refused. The Heartbeat may read \
@@ -86,7 +94,7 @@ pub fn trust_summary(planner_on: bool, decisions_on: bool) -> Vec<String> {
     if planner_on {
         out.push("Ask to dispatch a worker with HOBBES_DISPATCH; it is held for the user's approval.".to_string());
     }
-    out.push("Any outside effect (sending, posting, changing a repo, running a command) is held for the user's approval.".to_string());
+    out.push("Any outside effect (sending, posting, changing a repo, running a command) follows the user's permission rules: it runs if they have allowed it, otherwise it is held for their approval.".to_string());
     out.push("Refused outright: changing the user's to-dos, plan, time blocks, projects or timers, answering decisions, and anything destructive.".to_string());
     out
 }
@@ -109,9 +117,17 @@ mod tests {
         assert_eq!(v("HOBBES_TODO_LIST", json!({}), false), HeartbeatVerdict::Proceed);
         assert_eq!(v("HOBBES_WRITE_HANDOFF", json!({}), false), HeartbeatVerdict::Proceed);
         assert_eq!(v("github_list_issues", json!({}), false), HeartbeatVerdict::Proceed);
-        // NeedsApproval is held, and runs once approved.
-        assert_eq!(v("gmail_send_email", json!({}), false), HeartbeatVerdict::ForceApproval);
+        // An outside tool goes to the normal permission flow (trust rules,
+        // always-allow, or a prompt), like a typed turn's.
+        assert_eq!(v("gmail_send_email", json!({}), false), HeartbeatVerdict::Proceed);
         assert_eq!(v("gmail_send_email", json!({}), true), HeartbeatVerdict::Proceed);
+        assert_eq!(
+            v("COMPOSIO_DISCOVER_APPS", json!({"query": "slack", "hobbes_profile": "Puget"}), false),
+            HeartbeatVerdict::Proceed
+        );
+        // Hobbes' own held built-ins still ask every time.
+        assert_eq!(v("HOBBES_PROJECT_MERGE", json!({}), false), HeartbeatVerdict::ForceApproval);
+        assert_eq!(v("HOBBES_PROJECT_MERGE", json!({}), true), HeartbeatVerdict::Proceed);
         // Deny is refused, approved or not.
         assert!(matches!(v("HOBBES_TODO_CREATE", json!({}), false), HeartbeatVerdict::Refuse(_)));
         assert!(matches!(v("HOBBES_SET_TIMER", json!({}), true), HeartbeatVerdict::Refuse(_)));
