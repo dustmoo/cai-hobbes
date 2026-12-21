@@ -1663,11 +1663,63 @@ pub(in super::super) fn GeneralTab(
                                     }
                                     // Extended Thinking toggle (only for models that support it)
                                     {
-                                        let supports = crate::llm::claude_models::ClaudeModel::from_slug(
+                                        let claude_model = crate::llm::claude_models::ClaudeModel::from_slug(
                                             &local_settings.read().claude_config.model,
-                                        ).supports_thinking();
+                                        );
+                                        let always_on = claude_model.thinking_always_on();
+                                        let supports = claude_model.supports_thinking() && !always_on;
                                         let enabled = local_settings.read().claude_config.extended_thinking;
+                                        let model_name = claude_model.display_name();
+                                        let levels = claude_model.effort_levels();
+                                        let default_level = claude_model.default_effort();
+                                        let saved = local_settings.read().claude_config.effort.clone();
+                                        let saved_fits = saved.is_empty() || levels.contains(&saved.as_str());
                                         rsx! {
+                                            if always_on {
+                                                div {
+                                                    class: "mb-4 flex items-center justify-between",
+                                                    div {
+                                                        label { class: "block text-sm font-medium text-fg-muted", "Extended Thinking" }
+                                                        p { class: "text-xs text-fg-muted", "{model_name} always thinks; it can't be turned off. Use Thinking Level to make it think less." }
+                                                    }
+                                                    span { class: "px-3 py-1 rounded-md text-sm font-medium bg-input text-fg-muted", "Always on" }
+                                                }
+                                            }
+                                            if !levels.is_empty() {
+                                                div {
+                                                    class: "mb-4",
+                                                    label { class: "block text-sm font-medium text-fg-muted mb-1", "Thinking Level" }
+                                                    select {
+                                                        class: "mt-1 block w-full px-3 py-2 bg-input border border-primary-600 rounded-md text-sm shadow-sm",
+                                                        onchange: move |event| {
+                                                            // "default" is a marker: an empty option value would send its label.
+                                                            let v = event.value();
+                                                            local_settings.write().claude_config.effort =
+                                                                if v == "default" { String::new() } else { v };
+                                                        },
+                                                        option {
+                                                            value: "default",
+                                                            selected: saved.is_empty() || !saved_fits,
+                                                            "Model default ({default_level})"
+                                                        }
+                                                        for level in levels.iter() {
+                                                            option {
+                                                                value: "{level}",
+                                                                selected: saved == *level,
+                                                                "{level}"
+                                                            }
+                                                        }
+                                                    }
+                                                    p {
+                                                        class: "text-xs text-fg-muted mt-1",
+                                                        if saved_fits {
+                                                            "How hard {model_name} works on each reply. Higher levels are slower and cost more; xhigh and max raise the output cap to at least 64,000 tokens so thinking can't crowd out the answer. Changing the level restarts the prompt cache for open chats once."
+                                                        } else {
+                                                            "{model_name} doesn't take the saved level \"{saved}\", so it runs at its default."
+                                                        }
+                                                    }
+                                                }
+                                            }
                                             if supports {
                                                 div {
                                                     class: "mb-4 flex items-center justify-between",

@@ -26,9 +26,9 @@
 //! - Opus 5.6 needs 30-day data retention: an organization under zero data
 //!   retention gets a 400 unless Anthropic has authorized it. Sonnet 5.6 and
 //!   Opus 5.5 don't, which is why Opus 5.5 stays the shipped default.
-//! - Hobbes sends no `output_config.effort`, so each model runs at its own
-//!   default: `medium` on Opus 5.6, Sonnet 5.6, Opus 5.5 and Haiku 5.5,
-//!   `high` elsewhere.
+//! - `output_config.effort` is sent only when the connector's Thinking Level
+//!   names a level the model accepts ([`ClaudeModel::effort_for`]); otherwise
+//!   the model runs at its own default ([`ClaudeModel::default_effort`]).
 //! - Opus 4.1 is retired on the Claude API (Bedrock/Google Cloud only), so it
 //!   is kept for parsing and pricing old sessions but left out of the picker.
 //!   Sonnet 4.5 retires on 2026-11-30 and is treated the same way; Opus 4.5
@@ -366,6 +366,51 @@ impl ClaudeModel {
         )
     }
 
+    /// The `output_config.effort` levels the model accepts, lowest first;
+    /// empty when it takes none (Sonnet 4.5 and Haiku 4.5 return an error)
+    /// or Hobbes doesn't know the model. `xhigh` arrived with Opus 4.7;
+    /// Opus 4.5 has neither `xhigh` nor `max`.
+    pub fn effort_levels(&self) -> &'static [&'static str] {
+        match self {
+            ClaudeModel::Fable5_2
+            | ClaudeModel::Fable5_1
+            | ClaudeModel::Fable5
+            | ClaudeModel::Opus5_6
+            | ClaudeModel::Opus5_5
+            | ClaudeModel::Opus5
+            | ClaudeModel::Opus4_8
+            | ClaudeModel::Opus4_7
+            | ClaudeModel::Sonnet5_6
+            | ClaudeModel::Sonnet5_5
+            | ClaudeModel::Sonnet5
+            | ClaudeModel::Haiku5_5 => &["low", "medium", "high", "xhigh", "max"],
+            ClaudeModel::Opus4_6 | ClaudeModel::Sonnet4_6 => &["low", "medium", "high", "max"],
+            ClaudeModel::Opus4_5 => &["low", "medium", "high"],
+            ClaudeModel::Opus4_1
+            | ClaudeModel::Sonnet4_5
+            | ClaudeModel::Haiku4_5
+            | ClaudeModel::Unknown(_) => &[],
+        }
+    }
+
+    /// The effort a request runs at when it names none.
+    pub fn default_effort(&self) -> &'static str {
+        match self {
+            ClaudeModel::Opus5_6
+            | ClaudeModel::Sonnet5_6
+            | ClaudeModel::Opus5_5
+            | ClaudeModel::Haiku5_5 => "medium",
+            _ => "high",
+        }
+    }
+
+    /// The effort to send: the saved level when this model accepts it,
+    /// otherwise none, so a level saved for one model never fails another.
+    pub fn effort_for(&self, saved: &str) -> Option<&'static str> {
+        let saved = saved.trim();
+        self.effort_levels().iter().copied().find(|e| *e == saved)
+    }
+
     /// Whether the model supports extended/adaptive thinking.
     /// Gates the settings toggle and the `thinking` request param.
     pub fn supports_thinking(&self) -> bool {
@@ -582,6 +627,41 @@ mod tests {
         // The older models stay selectable.
         assert!(ClaudeModel::all_models().contains(&ClaudeModel::Opus5_5));
         assert!(ClaudeModel::all_models().contains(&ClaudeModel::Sonnet5_5));
+    }
+
+    #[test]
+    fn effort_levels_per_model() {
+        let all = ["low", "medium", "high", "xhigh", "max"];
+        for m in [
+            ClaudeModel::Opus5_6,
+            ClaudeModel::Sonnet5_6,
+            ClaudeModel::Opus5_5,
+            ClaudeModel::Sonnet5_5,
+            ClaudeModel::Fable5_2,
+            ClaudeModel::Haiku5_5,
+            ClaudeModel::Opus4_7,
+        ] {
+            assert_eq!(m.effort_levels(), all, "{m:?}");
+        }
+        assert_eq!(ClaudeModel::Opus4_6.effort_levels(), ["low", "medium", "high", "max"]);
+        assert_eq!(ClaudeModel::Opus4_5.effort_levels(), ["low", "medium", "high"]);
+        for none in [ClaudeModel::Sonnet4_5, ClaudeModel::Haiku4_5, ClaudeModel::Unknown("x".into())] {
+            assert!(none.effort_levels().is_empty(), "{none:?}");
+            assert_eq!(none.effort_for("high"), None);
+        }
+        // A level the model doesn't take isn't sent; nor is an empty one.
+        assert_eq!(ClaudeModel::Opus5_6.effort_for("xhigh"), Some("xhigh"));
+        assert_eq!(ClaudeModel::Opus4_6.effort_for("xhigh"), None);
+        assert_eq!(ClaudeModel::Opus4_5.effort_for("max"), None);
+        assert_eq!(ClaudeModel::Opus5_6.effort_for(""), None);
+        assert_eq!(ClaudeModel::Opus5_6.effort_for("default"), None);
+        // Defaults when none is named.
+        for m in [ClaudeModel::Opus5_6, ClaudeModel::Sonnet5_6, ClaudeModel::Opus5_5, ClaudeModel::Haiku5_5] {
+            assert_eq!(m.default_effort(), "medium", "{m:?}");
+        }
+        for m in [ClaudeModel::Sonnet5_5, ClaudeModel::Fable5_2, ClaudeModel::Opus5, ClaudeModel::Opus4_8] {
+            assert_eq!(m.default_effort(), "high", "{m:?}");
+        }
     }
 
     #[test]

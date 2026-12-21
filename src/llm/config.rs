@@ -346,6 +346,11 @@ pub struct ClaudeConfig {
     pub max_tokens: Option<u32>, // Claude requires explicit max_tokens
     #[serde(default)]
     pub extended_thinking: bool,
+    /// Thinking level (`output_config.effort`: `low` … `max`). Empty means
+    /// the request names none and the model's own default applies. Sent only
+    /// when the model accepts the value (`ClaudeModel::effort_for`).
+    #[serde(default)]
+    pub effort: String,
     /// Anthropic prompt caching (`cache_control` markers). On by default,
     /// including for settings.json files written before the field existed.
     #[serde(default = "default_true")]
@@ -390,6 +395,7 @@ impl Default for ClaudeConfig {
             summary_model: Some(ClaudeModel::Haiku5_5.canonical_slug().to_string()),
             max_tokens: default_claude_max_tokens(),
             extended_thinking: false,
+            effort: String::new(),
             prompt_caching_enabled: true,
             cache_ttl: ClaudeCacheTtl::default(),
             cache_diagnostics: false,
