@@ -4306,7 +4306,8 @@ mod allowed_model_tests {
             ("Claude", "claude-fable-5-2"),
             ("Claude", "claude-haiku-5-5"),
             ("Claude", "claude-opus-5-5"),
-            ("Claude", "claude-sonnet-5-5"),
+            ("Claude", "claude-opus-5-6"),
+            ("Claude", "claude-sonnet-5-6"),
             ("Local", "qwen-3.6"),
         ]
         .iter()
@@ -4322,7 +4323,7 @@ mod allowed_model_tests {
         assert_eq!(s.allowed_models(), s.allowed_models());
         assert_eq!(
             allowed_models_listing(&s.allowed_models()),
-            "Claude: claude-fable-5-2, claude-haiku-5-5, claude-opus-5-5, claude-sonnet-5-5; \
+            "Claude: claude-fable-5-2, claude-haiku-5-5, claude-opus-5-5, claude-opus-5-6, claude-sonnet-5-6; \
              Local: qwen-3.6"
         );
     }

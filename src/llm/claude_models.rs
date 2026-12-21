@@ -14,20 +14,30 @@
 //!   **adaptive** thinking (`thinking: {type: "adaptive"}`); `budget_tokens`
 //!   is removed and returns 400. All Claude models support image input
 //!   (vision).
-//! - Opus 5.5 and Sonnet 5.5 (September 2026) are the current flagship
-//!   generation; Fable 5.2 (November 2026) sits above them as the Mythos-class
-//!   tier, with Fable 5.1 still served. Opus 5, Sonnet 5, Fable 5 and the
-//!   4.x models are legacy but still live.
-//! - Fable 5.2, Fable 5.1 and Opus 5.5 think on every request: `thinking: disabled`
-//!   returns 400, and thinking text is omitted unless `display` asks for it
+//! - Opus 5.6 and Sonnet 5.6 (December 2026) are the current Opus and
+//!   Sonnet, at the 5.5 models' prices; Opus 5.5 and Sonnet 5.5 (September
+//!   2026) are still served. Fable 5.2 (November 2026) sits above them as the
+//!   Mythos-class tier, with Fable 5.1 still served. Opus 5, Sonnet 5, Fable 5
+//!   and the 4.x models are legacy but still live.
+//! - Fable 5.2, Fable 5.1, Opus 5.6, Sonnet 5.6 and Opus 5.5 think on every
+//!   request: `thinking: disabled` returns 400 (on Sonnet 5.6 `between_tools`
+//!   does too), and thinking text is omitted unless `display` asks for it
 //!   (see [`ClaudeModel::thinking_always_on`]).
+//! - Opus 5.6 needs 30-day data retention: an organization under zero data
+//!   retention gets a 400 unless Anthropic has authorized it. Sonnet 5.6 and
+//!   Opus 5.5 don't, which is why Opus 5.5 stays the shipped default.
+//! - Hobbes sends no `output_config.effort`, so each model runs at its own
+//!   default: `medium` on Opus 5.6, Sonnet 5.6, Opus 5.5 and Haiku 5.5,
+//!   `high` elsewhere.
 //! - Opus 4.1 is retired on the Claude API (Bedrock/Google Cloud only), so it
 //!   is kept for parsing and pricing old sessions but left out of the picker.
 //!   Sonnet 4.5 retires on 2026-11-30 and is treated the same way; Opus 4.5
 //!   is deprecated (retires 2027-01-22) and stays selectable until then.
 //!
 //! Prices, windows and lifecycle last verified 2026-11-25 against
-//! platform.claude.com (pricing, models overview, model deprecations).
+//! platform.claude.com (pricing, models overview, model deprecations);
+//! Opus 5.6 and Sonnet 5.6 added 2026-12-21 from Anthropic's model table and
+//! migration guides.
 
 /// Supported Claude models for metadata, pricing, and UI display.
 #[derive(Debug, PartialEq, Clone)]
@@ -40,7 +50,10 @@ pub enum ClaudeModel {
     /// Retained: the pre-5.1 Fable alias. Distinct pricing/caps from Fable5_1
     /// (see `SYSTEM_PATTERNS` P-013 verification note below).
     Fable5,
-    /// Current flagship (September 2026).
+    /// Current Opus (December 2026). Opus 5.5's prices and limits; thinking
+    /// always on; needs 30-day data retention.
+    Opus5_6,
+    /// The previous Opus (September 2026), still served; the shipped default.
     Opus5_5,
     /// Legacy: the previous flagship.
     Opus5,
@@ -49,7 +62,10 @@ pub enum ClaudeModel {
     Opus4_6,
     Opus4_5,
     Opus4_1,
-    /// Current mid-tier (September 2026).
+    /// Current Sonnet (December 2026). Sonnet 5.5's prices and limits;
+    /// unlike it, thinking can't be turned off.
+    Sonnet5_6,
+    /// The previous Sonnet (September 2026), still served.
     Sonnet5_5,
     /// Legacy: the previous mid-tier.
     Sonnet5,
@@ -76,6 +92,7 @@ impl ClaudeModel {
             _ if s.starts_with("claude-fable-5") => ClaudeModel::Fable5,
             // Point releases before their bare prefix: "claude-opus-5-5"
             // also starts with "claude-opus-5".
+            _ if s.starts_with("claude-opus-5-6") => ClaudeModel::Opus5_6,
             _ if s.starts_with("claude-opus-5-5") => ClaudeModel::Opus5_5,
             _ if s.starts_with("claude-opus-5") => ClaudeModel::Opus5,
             _ if s.starts_with("claude-opus-4-8") => ClaudeModel::Opus4_8,
@@ -83,6 +100,7 @@ impl ClaudeModel {
             _ if s.starts_with("claude-opus-4-6") => ClaudeModel::Opus4_6,
             _ if s.starts_with("claude-opus-4-5") => ClaudeModel::Opus4_5,
             _ if s.starts_with("claude-opus-4-1") => ClaudeModel::Opus4_1,
+            _ if s.starts_with("claude-sonnet-5-6") => ClaudeModel::Sonnet5_6,
             _ if s.starts_with("claude-sonnet-5-5") => ClaudeModel::Sonnet5_5,
             _ if s.starts_with("claude-sonnet-5") => ClaudeModel::Sonnet5,
             _ if s.starts_with("claude-sonnet-4-6") => ClaudeModel::Sonnet4_6,
@@ -99,6 +117,7 @@ impl ClaudeModel {
             ClaudeModel::Fable5_2 => "claude-fable-5-2",
             ClaudeModel::Fable5_1 => "claude-fable-5-1",
             ClaudeModel::Fable5 => "claude-fable-5",
+            ClaudeModel::Opus5_6 => "claude-opus-5-6",
             ClaudeModel::Opus5_5 => "claude-opus-5-5",
             ClaudeModel::Opus5 => "claude-opus-5",
             ClaudeModel::Opus4_8 => "claude-opus-4-8",
@@ -106,6 +125,7 @@ impl ClaudeModel {
             ClaudeModel::Opus4_6 => "claude-opus-4-6",
             ClaudeModel::Opus4_5 => "claude-opus-4-5",
             ClaudeModel::Opus4_1 => "claude-opus-4-1",
+            ClaudeModel::Sonnet5_6 => "claude-sonnet-5-6",
             ClaudeModel::Sonnet5_5 => "claude-sonnet-5-5",
             ClaudeModel::Sonnet5 => "claude-sonnet-5",
             ClaudeModel::Sonnet4_6 => "claude-sonnet-4-6",
@@ -122,6 +142,7 @@ impl ClaudeModel {
             ClaudeModel::Fable5_2 => "Claude Fable 5.2".to_string(),
             ClaudeModel::Fable5_1 => "Claude Fable 5.1".to_string(),
             ClaudeModel::Fable5 => "Claude Fable 5".to_string(),
+            ClaudeModel::Opus5_6 => "Claude Opus 5.6".to_string(),
             ClaudeModel::Opus5_5 => "Claude Opus 5.5".to_string(),
             ClaudeModel::Opus5 => "Claude Opus 5".to_string(),
             ClaudeModel::Opus4_8 => "Claude Opus 4.8".to_string(),
@@ -129,6 +150,7 @@ impl ClaudeModel {
             ClaudeModel::Opus4_6 => "Claude Opus 4.6".to_string(),
             ClaudeModel::Opus4_5 => "Claude Opus 4.5".to_string(),
             ClaudeModel::Opus4_1 => "Claude Opus 4.1".to_string(),
+            ClaudeModel::Sonnet5_6 => "Claude Sonnet 5.6".to_string(),
             ClaudeModel::Sonnet5_5 => "Claude Sonnet 5.5".to_string(),
             ClaudeModel::Sonnet5 => "Claude Sonnet 5".to_string(),
             ClaudeModel::Sonnet4_6 => "Claude Sonnet 4.6".to_string(),
@@ -159,11 +181,13 @@ impl ClaudeModel {
             ClaudeModel::Fable5_2
             | ClaudeModel::Fable5_1
             | ClaudeModel::Fable5
+            | ClaudeModel::Opus5_6
             | ClaudeModel::Opus5_5
             | ClaudeModel::Opus5
             | ClaudeModel::Opus4_8
             | ClaudeModel::Opus4_7
             | ClaudeModel::Opus4_6
+            | ClaudeModel::Sonnet5_6
             | ClaudeModel::Sonnet5_5
             | ClaudeModel::Sonnet5
             | ClaudeModel::Sonnet4_6
@@ -185,11 +209,13 @@ impl ClaudeModel {
             ClaudeModel::Fable5_2
             | ClaudeModel::Fable5_1
             | ClaudeModel::Fable5
+            | ClaudeModel::Opus5_6
             | ClaudeModel::Opus5_5
             | ClaudeModel::Opus5
             | ClaudeModel::Opus4_8
             | ClaudeModel::Opus4_7
             | ClaudeModel::Opus4_6
+            | ClaudeModel::Sonnet5_6
             | ClaudeModel::Sonnet5_5
             | ClaudeModel::Sonnet5
             | ClaudeModel::Sonnet4_6
@@ -213,7 +239,7 @@ impl ClaudeModel {
             ClaudeModel::Fable5_2 => 8.0,
             ClaudeModel::Fable5_1 => 10.0,
             ClaudeModel::Fable5 => 10.0,
-            ClaudeModel::Opus5_5 => 4.0,
+            ClaudeModel::Opus5_6 | ClaudeModel::Opus5_5 => 4.0,
             ClaudeModel::Opus5
             | ClaudeModel::Opus4_8
             | ClaudeModel::Opus4_7
@@ -224,7 +250,7 @@ impl ClaudeModel {
             // is now the standard rate (the scheduled $3/$15 rise on
             // 2026-09-01 did not happen) — verified live, not carried over
             // from the old Sonnet 4.6 ladder rung.
-            ClaudeModel::Sonnet5_5 | ClaudeModel::Sonnet5 => 2.0,
+            ClaudeModel::Sonnet5_6 | ClaudeModel::Sonnet5_5 | ClaudeModel::Sonnet5 => 2.0,
             ClaudeModel::Sonnet4_6 | ClaudeModel::Sonnet4_5 => 3.0,
             ClaudeModel::Haiku5_5 => 0.10,
             ClaudeModel::Haiku4_5 => 1.0,
@@ -238,14 +264,14 @@ impl ClaudeModel {
             ClaudeModel::Fable5_2 => 40.0,
             ClaudeModel::Fable5_1 => 50.0,
             ClaudeModel::Fable5 => 50.0,
-            ClaudeModel::Opus5_5 => 20.0,
+            ClaudeModel::Opus5_6 | ClaudeModel::Opus5_5 => 20.0,
             ClaudeModel::Opus5
             | ClaudeModel::Opus4_8
             | ClaudeModel::Opus4_7
             | ClaudeModel::Opus4_6 => 25.0,
             ClaudeModel::Opus4_5 => 25.0,
             ClaudeModel::Opus4_1 => 75.0,
-            ClaudeModel::Sonnet5_5 | ClaudeModel::Sonnet5 => 10.0,
+            ClaudeModel::Sonnet5_6 | ClaudeModel::Sonnet5_5 | ClaudeModel::Sonnet5 => 10.0,
             ClaudeModel::Sonnet4_6 | ClaudeModel::Sonnet4_5 => 15.0,
             ClaudeModel::Haiku5_5 => 0.50,
             ClaudeModel::Haiku4_5 => 5.0,
@@ -266,14 +292,15 @@ impl ClaudeModel {
     }
 
     /// USD price per 1M prompt-cache read tokens. The standard multiplier is
-    /// 0.1x base input; Fable 5.2 and 5.1 are 0.025x, Opus 5.5 and
-    /// Sonnet 5.5 are 0.05x (pricing table and footnotes, 2026-11-25).
+    /// 0.1x base input; Fable 5.2 and 5.1 are 0.025x, Opus 5.6 / 5.5 and
+    /// Sonnet 5.6 / 5.5 are 0.05x (pricing table and footnotes, 2026-11-25;
+    /// the 5.6 models 2026-12-21).
     pub fn cache_read_price_per_mtok(&self) -> f64 {
         match self {
             ClaudeModel::Fable5_2 => 0.20,
             ClaudeModel::Fable5_1 => 0.25,
-            ClaudeModel::Opus5_5 => 0.20,
-            ClaudeModel::Sonnet5_5 => 0.10,
+            ClaudeModel::Opus5_6 | ClaudeModel::Opus5_5 => 0.20,
+            ClaudeModel::Sonnet5_6 | ClaudeModel::Sonnet5_5 => 0.10,
             other => other.input_price_per_mtok() * 0.1,
         }
     }
@@ -293,12 +320,14 @@ impl ClaudeModel {
     pub fn supports_mid_conversation_system(&self) -> bool {
         matches!(
             self,
-            ClaudeModel::Opus5_5
+            ClaudeModel::Opus5_6
+                | ClaudeModel::Opus5_5
                 | ClaudeModel::Opus5
                 | ClaudeModel::Opus4_8
                 | ClaudeModel::Fable5
                 | ClaudeModel::Fable5_1
                 | ClaudeModel::Fable5_2
+                | ClaudeModel::Sonnet5_6
                 | ClaudeModel::Sonnet5_5
         )
     }
@@ -307,10 +336,16 @@ impl ClaudeModel {
     /// rejected with a 400, so the connector must replay their signed
     /// thinking blocks even when the user's thinking toggle is off, and must
     /// ask for `display: "summarized"` or the thinking text arrives empty.
+    /// Sonnet 5.5 is not one: it accepts `between_tools`, and Hobbes leaves
+    /// its thinking to the toggle. Sonnet 5.6 rejects that too.
     pub fn thinking_always_on(&self) -> bool {
         matches!(
             self,
-            ClaudeModel::Fable5_2 | ClaudeModel::Fable5_1 | ClaudeModel::Opus5_5
+            ClaudeModel::Fable5_2
+                | ClaudeModel::Fable5_1
+                | ClaudeModel::Opus5_6
+                | ClaudeModel::Sonnet5_6
+                | ClaudeModel::Opus5_5
         )
     }
 
@@ -318,11 +353,14 @@ impl ClaudeModel {
     /// produced them (preserved thinking's history-editing check). A replayed
     /// block whose prefix changed is rejected, or dropped when the request
     /// sets `thinking.block_binding.prefix_mismatch_behavior: "drop_block"`.
+    /// On Opus 5.6 and Sonnet 5.6 the check runs for every account.
     pub fn binds_thinking_to_conversation(&self) -> bool {
         matches!(
             self,
             ClaudeModel::Fable5_2
                 | ClaudeModel::Fable5_1
+                | ClaudeModel::Opus5_6
+                | ClaudeModel::Sonnet5_6
                 | ClaudeModel::Opus5_5
                 | ClaudeModel::Sonnet5_5
         )
@@ -335,12 +373,14 @@ impl ClaudeModel {
             ClaudeModel::Fable5_2
             | ClaudeModel::Fable5_1
             | ClaudeModel::Fable5
+            | ClaudeModel::Opus5_6
             | ClaudeModel::Opus5_5
             | ClaudeModel::Opus5
             | ClaudeModel::Opus4_8
             | ClaudeModel::Opus4_7
             | ClaudeModel::Opus4_6
             | ClaudeModel::Opus4_5
+            | ClaudeModel::Sonnet5_6
             | ClaudeModel::Sonnet5_5
             | ClaudeModel::Sonnet5
             | ClaudeModel::Sonnet4_6
@@ -365,10 +405,12 @@ impl ClaudeModel {
     /// 4.5 from 2026-11-30) are not.
     pub fn all_models() -> Vec<ClaudeModel> {
         vec![
-            ClaudeModel::Opus5_5,
+            ClaudeModel::Opus5_6,
             ClaudeModel::Fable5_2,
-            ClaudeModel::Sonnet5_5,
+            ClaudeModel::Sonnet5_6,
             ClaudeModel::Haiku5_5,
+            ClaudeModel::Opus5_5,
+            ClaudeModel::Sonnet5_5,
             ClaudeModel::Fable5_1,
             ClaudeModel::Opus5,
             ClaudeModel::Sonnet5,
@@ -499,6 +541,47 @@ mod tests {
         assert_eq!(ClaudeModel::from_slug("claude-sonnet-5-5"), ClaudeModel::Sonnet5_5);
         assert_eq!(ClaudeModel::from_slug("claude-opus-5"), ClaudeModel::Opus5);
         assert_eq!(ClaudeModel::from_slug("claude-sonnet-5"), ClaudeModel::Sonnet5);
+    }
+
+    /// Opus 5.6 and Sonnet 5.6 (2026-12-21): their own slugs, the 5.5
+    /// models' prices and limits, thinking always on, blocks bound to the
+    /// conversation, and offered in the picker.
+    #[test]
+    fn opus_5_6_and_sonnet_5_6_slugs_prices_and_surface() {
+        let o = ClaudeModel::from_slug("claude-opus-5-6");
+        let s = ClaudeModel::from_slug("claude-sonnet-5-6");
+        assert_eq!(o, ClaudeModel::Opus5_6);
+        assert_eq!(s, ClaudeModel::Sonnet5_6);
+        assert_eq!(o.canonical_slug(), "claude-opus-5-6");
+        assert_eq!(s.canonical_slug(), "claude-sonnet-5-6");
+        assert_eq!(o.display_name(), "Claude Opus 5.6");
+        assert_eq!(s.display_name(), "Claude Sonnet 5.6");
+        // Not their neighbours: 5.5, or the bare `claude-opus-5` prefix.
+        assert_eq!(ClaudeModel::from_slug("claude-opus-5-5"), ClaudeModel::Opus5_5);
+        assert_eq!(ClaudeModel::from_slug("claude-sonnet-5-5"), ClaudeModel::Sonnet5_5);
+        assert_eq!(ClaudeModel::from_slug("claude-opus-5"), ClaudeModel::Opus5);
+        // A dated id the API may echo back.
+        assert_eq!(ClaudeModel::from_slug("claude-sonnet-5-6-20261215"), ClaudeModel::Sonnet5_6);
+        assert_eq!(
+            (o.input_price_per_mtok(), o.output_price_per_mtok(), o.cache_read_price_per_mtok()),
+            (4.0, 20.0, 0.20)
+        );
+        assert_eq!(
+            (s.input_price_per_mtok(), s.output_price_per_mtok(), s.cache_read_price_per_mtok()),
+            (2.0, 10.0, 0.10)
+        );
+        for m in [&o, &s] {
+            assert_eq!(m.context_window_tokens(), 1_000_000);
+            assert_eq!(m.max_output_tokens(), 128_000);
+            assert_eq!(m.price_multiplier(900_000), 1.0);
+            assert!(m.supports_thinking() && m.thinking_always_on());
+            assert!(m.binds_thinking_to_conversation());
+            assert!(m.supports_mid_conversation_system());
+            assert!(ClaudeModel::all_models().contains(m));
+        }
+        // The older models stay selectable.
+        assert!(ClaudeModel::all_models().contains(&ClaudeModel::Opus5_5));
+        assert!(ClaudeModel::all_models().contains(&ClaudeModel::Sonnet5_5));
     }
 
     #[test]

@@ -548,7 +548,7 @@ mod tests {
         assert!(d.contains("must come from the allowed list"), "{d}");
         assert!(d.ends_with(
             "Allowed for target 'chat' (connector: models): Claude: claude-fable-5-2, \
-             claude-haiku-5-5, claude-opus-5-5, claude-sonnet-5-5; Local: qwen-3.6."
+             claude-haiku-5-5, claude-opus-5-5, claude-opus-5-6, claude-sonnet-5-6; Local: qwen-3.6."
         ), "{d}");
         // Only HOBBES_DISPATCH changes, and re-annotating is a no-op (the
         // cached tool prefix stays byte-identical across requests).

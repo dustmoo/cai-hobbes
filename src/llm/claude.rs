@@ -1225,7 +1225,7 @@ impl ClaudeConnector {
     ) -> (serde_json::Value, VolatileTail) {
         // Extended thinking is only sent when enabled AND the model supports it.
         // Gated here so thinking blocks in history are serialized consistently.
-        // Always-on models (Fable 5.1, Opus 5.5) think regardless of the toggle
+        // Always-on models (Fable 5.x, Opus 5.6 / 5.5, Sonnet 5.6) think regardless of the toggle
         // and reject a tool loop whose signed thinking blocks were dropped, so
         // for them the toggle cannot switch thinking off.
         let model = ClaudeModel::from_slug(&self.config.model);
@@ -2842,6 +2842,8 @@ mod tests {
     #[test]
     fn mid_conversation_system_support_matrix() {
         for ok in [
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
             "claude-opus-5-5",
             "claude-opus-5",
             "claude-opus-4-8",
@@ -3543,6 +3545,22 @@ mod tests {
         }
         let fable = cache_connector("claude-fable-5-1", true, ClaudeCacheTtl::FiveMinutes);
         assert!(build(&fable, &plain, opts_for(&fable))["thinking"].get("block_binding").is_some());
+        // Opus 5.6 and Sonnet 5.6 think on every request, with the thinking
+        // toggle off too (`cache_connector` leaves it off), and run the
+        // history-editing check for every account.
+        for model in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+            let c = cache_connector(model, true, ClaudeCacheTtl::FiveMinutes);
+            assert!(!c.config.extended_thinking, "{model}");
+            for prompt in [&plain, &rewritten] {
+                let req = build(&c, prompt, opts_for(&c));
+                assert_eq!(req["model"], model);
+                assert_eq!(req["thinking"], expected, "{model}");
+                // Nothing these models reject.
+                for gone in ["temperature", "top_p", "top_k", "tool_choice", "output_config", "speed"] {
+                    assert!(req.get(gone).is_none(), "{model} {gone}");
+                }
+            }
+        }
 
         // Refused, a model that doesn't bind its blocks, or thinking off:
         // never, rewrite or not.
