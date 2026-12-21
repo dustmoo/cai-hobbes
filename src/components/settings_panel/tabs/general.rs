@@ -453,6 +453,7 @@ pub(in super::super) fn GeneralTab(
                                                 let gemini_model = crate::llm::GeminiModel::from_slug(&current_model);
 
                                                 match gemini_model.thinking_config_style() {
+                                                    crate::llm::ThinkingConfigStyle::LevelHelium |
                                                     crate::llm::ThinkingConfigStyle::LevelPro |
                                                     crate::llm::ThinkingConfigStyle::LevelFlash => {
                                                         rsx! {

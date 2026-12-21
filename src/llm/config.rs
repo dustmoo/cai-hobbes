@@ -72,6 +72,7 @@ pub fn default_model_slots() -> Vec<String> {
         Gemini4Argon,
         Gemini4Carbon,
         Gemini4Neon,
+        GeminiHelium,
     ]
     .iter()
     .map(|m| m.canonical_slug().to_string())
@@ -484,20 +485,23 @@ mod tests {
     fn test_default_model_slots_has_gemini_slugs() {
         let slots = default_model_slots();
         assert_eq!(slots.len(), 10);
-        // First 8 should be non-empty Gemini slugs, default chat model first
+        // First 9 should be non-empty Gemini slugs, default chat model first
         assert_eq!(slots[0], "gemini-4-hydrogen");
         assert_eq!(slots[0], GeminiConfig::default().chat_model);
-        for i in 0..8 {
+        for i in 0..9 {
             assert!(slots[i].contains("gemini"), "Slot {} should be a Gemini model", i);
         }
         assert_eq!(slots[1], "gemini-3.8-flash");
-        assert_eq!(slots[5..8], ["gemini-4-argon", "gemini-4-carbon", "gemini-4-neon"]);
+        assert_eq!(
+            slots[5..9],
+            ["gemini-4-argon", "gemini-4-carbon", "gemini-4-neon", "gemini-helium"]
+        );
         // Nothing Google has shut down or deprecated is offered by default.
         for gone in ["gemini-3.7-flash", "gemini-3.5-flash", "gemini-2.5-flash"] {
             assert!(!slots.iter().any(|s| s == gone), "{gone} should not be a default slot");
         }
-        // Last 2 should be empty
-        for i in 8..10 {
+        // Last slot should be empty
+        for i in 9..10 {
             assert!(slots[i].is_empty(), "Slot {} should be empty", i);
         }
     }

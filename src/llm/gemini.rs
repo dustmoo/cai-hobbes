@@ -217,6 +217,8 @@ fn retired(s: &str) -> bool {
 /// Supported Gemini Models for Pricing
 #[derive(Debug, PartialEq, Clone)]
 pub enum GeminiModel {
+    /// Gemini Helium (2026-12-18): 4 Hydrogen's successor; the slug has no `4-`.
+    GeminiHelium,
     Gemini4Carbon,
     Gemini4Neon,
     Gemini4Hydrogen,
@@ -250,6 +252,9 @@ impl GeminiModel {
 
         match s {
             _ if retired(s) => GeminiModel::Unknown(s.to_string()),
+
+            // Gemini Helium: slug has no `4-`, so the `gemini-4-` guard below can't see it
+            _ if s.starts_with("gemini-helium") => GeminiModel::GeminiHelium,
 
             // Gemini 4 Series - HIGHEST PRIORITY (Neon GA 2026-11-18,
             // Hydrogen GA 2026-11-12, Carbon GA 2026-11-10, Argon GA
@@ -324,7 +329,8 @@ impl GeminiModel {
     /// caching behaviour.
     fn gemini_4(&self) -> bool {
         match self {
-            GeminiModel::Gemini4Carbon
+            GeminiModel::GeminiHelium
+            | GeminiModel::Gemini4Carbon
             | GeminiModel::Gemini4Neon
             | GeminiModel::Gemini4Hydrogen
             | GeminiModel::Gemini4Argon => true,
@@ -338,7 +344,13 @@ impl GeminiModel {
     /// models report no cost; thinking tokens are billed at the output rate.
     /// Manually maintained and subject
     /// to drift — re-verify against ai.google.dev/gemini-api/docs/pricing
-    /// (see SYSTEM_PATTERNS P-013). 2026-11-20: added Gemini 4 Neon
+    /// (see SYSTEM_PATTERNS P-013). Last verified: 2026-12-18 — added Gemini
+    /// Helium ($1.50/$7.50, 1M context, 5 thinking levels, 4-family caching);
+    /// re-checked 4 Carbon/Neon/Hydrogen, 3.8/3.6 Flash, 3.5 Flash-Lite, 3.1
+    /// Pro, 3.1 Flash-Lite, 3 Flash and 2.5 Flash-Lite against
+    /// aistudio.google.com/docs/pricing (all unchanged). Not re-verified: 3.5
+    /// Flash, 3.7 Flash, 2.5 Flash/Pro (not on the page or deprecated).
+    /// 2026-11-20: added Gemini 4 Neon
     /// ($3.00/$15.00, paid tier only) and 4 Hydrogen ($1.50/$7.50, has a free
     /// tier); dropped the models Google has shut down (see [`retired`]).
     /// 2026-11-10: added Gemini 4 Carbon (GA
@@ -372,6 +384,8 @@ impl GeminiModel {
             // no intro pricing, no >200K prompt tier.
             GeminiModel::Gemini4Neon => (3.00, 15.00),
             GeminiModel::Gemini4Hydrogen => (1.50, 7.50),
+            // Gemini Helium (2026-12-18): same flat rates as 4 Hydrogen.
+            GeminiModel::GeminiHelium => (1.50, 7.50),
 
             // Gemini 3.8 (GA 2026-09-02), 3.7 (GA 2026-08-13) & 3.6
             // (GA 2026-07-21) Flash: intro $0.75/$3.75 through 2026-12-31,
@@ -952,6 +966,8 @@ pub struct GeminiConnector {
 /// Thinking configuration variants per Google AI docs
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ThinkingConfigStyle {
+    /// Gemini Helium - uses thinkingLevel: minimal|low|medium|high|xhigh
+    LevelHelium,
     /// Gemini 3.x Pro - uses thinkingLevel: low|high
     LevelPro,
     /// Gemini 3.x Flash - uses thinkingLevel: minimal|low|medium|high
@@ -973,6 +989,7 @@ impl GeminiModel {
     /// Returns the thinking config style for this model
     pub fn thinking_config_style(&self) -> ThinkingConfigStyle {
         match self {
+            GeminiModel::GeminiHelium => ThinkingConfigStyle::LevelHelium,
             // Gemini 4: thinkingLevel without `minimal`, like the Pro line
             // (Neon and Hydrogen add `xhigh`, see `valid_thinking_levels`).
             GeminiModel::Gemini4Carbon
@@ -1002,7 +1019,9 @@ impl GeminiModel {
         budget: Option<i32>,
     ) -> Option<ThinkingConfig> {
         match self.thinking_config_style() {
-            ThinkingConfigStyle::LevelPro | ThinkingConfigStyle::LevelFlash => {
+            ThinkingConfigStyle::LevelHelium
+            | ThinkingConfigStyle::LevelPro
+            | ThinkingConfigStyle::LevelFlash => {
                 let level = if self.valid_thinking_levels().contains(&level) {
                     level
                 } else {
@@ -1039,6 +1058,7 @@ impl GeminiModel {
                 GeminiModel::Gemini3_8Flash | GeminiModel::Gemini3_7Flash => "low",
                 _ => "minimal",
             },
+            ThinkingConfigStyle::LevelHelium => "minimal",
             ThinkingConfigStyle::LevelPro => "low",
             ThinkingConfigStyle::Budget | ThinkingConfigStyle::None => return None,
         };
@@ -1056,6 +1076,7 @@ impl GeminiModel {
             GeminiModel::Gemini4Neon => "Gemini 4 Neon".to_string(),
             GeminiModel::Gemini4Hydrogen => "Gemini 4 Hydrogen".to_string(),
             GeminiModel::Gemini4Argon => "Gemini 4 Argon".to_string(),
+            GeminiModel::GeminiHelium => "Gemini Helium".to_string(),
             GeminiModel::Gemini3_8Flash => "Gemini 3.8 Flash".to_string(),
             GeminiModel::Gemini3_7Flash => "Gemini 3.7 Flash".to_string(),
             GeminiModel::Gemini3_6Flash => "Gemini 3.6 Flash".to_string(),
@@ -1100,6 +1121,7 @@ impl GeminiModel {
             return &["low", "medium", "high", "xhigh"];
         }
         match self.thinking_config_style() {
+            ThinkingConfigStyle::LevelHelium => &["minimal", "low", "medium", "high", "xhigh"],
             ThinkingConfigStyle::LevelPro => &["low", "medium", "high"],
             ThinkingConfigStyle::LevelFlash => &["minimal", "low", "medium", "high"],
             _ => &[],
@@ -1114,6 +1136,7 @@ impl GeminiModel {
             GeminiModel::Gemini4Neon => "gemini-4-neon",
             GeminiModel::Gemini4Hydrogen => "gemini-4-hydrogen",
             GeminiModel::Gemini4Argon => "gemini-4-argon",
+            GeminiModel::GeminiHelium => "gemini-helium",
             GeminiModel::Gemini3_8Flash => "gemini-3.8-flash",
             GeminiModel::Gemini3_7Flash => "gemini-3.7-flash",
             GeminiModel::Gemini3_6Flash => "gemini-3.6-flash",
@@ -2969,6 +2992,35 @@ mod tests {
     }
 
     #[test]
+    fn test_gemini_helium() {
+        let model = GeminiModel::GeminiHelium;
+        assert_eq!(GeminiModel::from_slug("gemini-helium"), model);
+        assert_eq!(GeminiModel::from_slug("models/gemini-helium"), model);
+        assert_eq!(model.canonical_slug(), "gemini-helium");
+        assert_eq!(model.display_name(), "Gemini Helium");
+        assert_eq!(model.context_window_tokens(), 1_000_000);
+        assert_eq!(model.thinking_config_style(), ThinkingConfigStyle::LevelHelium);
+        assert_eq!(
+            model.valid_thinking_levels(),
+            &["minimal", "low", "medium", "high", "xhigh"]
+        );
+        assert!(!model.supports_explicit_caching());
+        assert_eq!(model.cached_input_multiplier(), 0.05);
+        for day in [(2026, 12, 18), (2027, 1, 1)] {
+            let day = chrono::NaiveDate::from_ymd_opt(day.0, day.1, day.2).unwrap();
+            assert_eq!(model.get_rates_at(0, day).unwrap(), (1.50, 7.50));
+            assert_eq!(model.get_rates_at(500_000, day).unwrap(), (1.50, 7.50));
+        }
+        let tc = model.enabled_thinking_config("xhigh", None).unwrap();
+        assert_eq!(tc.thinking_level.as_deref(), Some("xhigh"));
+        let tc = model.enabled_thinking_config("bogus", None).unwrap();
+        assert_eq!(tc.thinking_level.as_deref(), Some("high"));
+        let tc = model.minimal_thinking_config().unwrap();
+        assert_eq!(tc.thinking_level.as_deref(), Some("minimal"));
+        assert_eq!(tc.include_thoughts, Some(false));
+    }
+
+    #[test]
     fn test_from_slug_gemini_3_8_flash() {
         // Exact slug, and prefixed variants, resolve to the new model —
         // and are not swallowed by the shorter "gemini-3." prefix checks
@@ -3157,6 +3209,7 @@ mod tests {
             GeminiModel::Gemini4Neon,
             GeminiModel::Gemini4Hydrogen,
             GeminiModel::Gemini4Argon,
+            GeminiModel::GeminiHelium,
             GeminiModel::Gemini3_8Flash,
             GeminiModel::Gemini3_7Flash,
             GeminiModel::Gemini3_6Flash,
