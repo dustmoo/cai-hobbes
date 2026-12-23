@@ -40,8 +40,9 @@ Tailwind classes are compiled by `npm run build:css` (input `tailwind.css` → `
 
 ### CI Workflows
 
-- **CI** (`.github/workflows/ci.yml`) — triggers on push to `main` and `feat/**`: security audit, cargo check (Linux), full build + tests (macOS), unsigned Windows binary. Azure signing is gated to `main` only.
+- **CI** (`.github/workflows/ci.yml`) — triggers on push to `main` and `feat/**`: cargo check (Linux), full build + tests (macOS), unsigned Windows binary. Azure signing is gated to `main` only.
 - **Clippy** (`.github/workflows/clippy.yml`) — runs on push to `main`.
+- **Weekly Security Audit** (`.github/workflows/audit.yml`) — `cargo audit`, Mondays and on demand; deliberately not a per-PR check. Ignores live in `.cargo/audit.toml`.
 - **Release** (`.github/workflows/release.yml`) — triggers on `v*` tags; builds signed macOS DMG and signed Windows installer.
 
 To release: merge to `main`, push a `vX.Y.Z` tag.
