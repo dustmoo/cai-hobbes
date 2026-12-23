@@ -160,7 +160,7 @@ jobs:
         timestamp-rfc3161: http://timestamp.acs.microsoft.com
 
     - name: Upload Binary Artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: hobbes-windows-${{ steps.version.outputs.VERSION }}
         path: target/release/Hobbes-Windows-v${{ steps.version.outputs.VERSION }}.exe
