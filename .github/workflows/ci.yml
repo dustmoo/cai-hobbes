@@ -150,7 +150,7 @@ jobs:
 
     - name: Sign Main Binary
       if: github.ref == 'refs/heads/main'
-      uses: azure/artifact-signing-action@v1.2.0
+      uses: azure/artifact-signing-action@v2.0.0
       with:
         endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
         signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT_NAME }}

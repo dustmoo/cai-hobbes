@@ -159,7 +159,7 @@ jobs:
         subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
     - name: Sign Main Binary
-      uses: azure/artifact-signing-action@v1.2.0
+      uses: azure/artifact-signing-action@v2.0.0
       with:
         endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
         signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT_NAME }}
@@ -176,7 +176,7 @@ jobs:
         Rename-Item -Path "target\release\hobbes_${{ steps.version.outputs.VERSION }}.exe" -NewName "Hobbes-Windows-v${{ steps.version.outputs.VERSION }}.exe"
 
     - name: Sign Installer
-      uses: azure/artifact-signing-action@v1.2.0
+      uses: azure/artifact-signing-action@v2.0.0
       with:
         endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
         signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT_NAME }}
