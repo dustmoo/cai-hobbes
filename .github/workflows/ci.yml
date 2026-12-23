@@ -16,27 +16,6 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  # Security audit (runs in parallel, platform-independent via Cargo.lock)
-  security-audit:
-    name: Security Audit
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v4
-
-    - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
-      with:
-        toolchain: stable
-
-    - name: Security Audit
-      run: |
-        # --locked: build cargo-audit from its own lockfile — a fresh
-        # resolution has broken the install before (tinyvec, 2026-09).
-        cargo install cargo-audit --locked
-        # The ignore list and its policy live in .cargo/audit.toml (also used
-        # by the weekly audit workflow), so there is one list to maintain.
-        cargo audit
-
   # Cross-platform build check (fast, no tests or full build)
   build-check:
     name: Build Check (${{ matrix.os }})
