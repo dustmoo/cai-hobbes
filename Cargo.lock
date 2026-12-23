@@ -133,9 +133,9 @@ dependencies = [
 
 [[package]]
 name = "ammonia"
-version = "4.2.5"
+version = "4.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b34ca49e407c06daac53f0c4debe8ff5df9cc2a4e9369d164a5d86ef8c219319"
+checksum = "46e8e86c5554732f3adf61fa85d9e5acd628c3399fce7211147b32a724532156"
 dependencies = [
  "cssparser 0.38.0",
  "html5ever 0.40.1",
@@ -6179,10 +6179,11 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.149"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83fc039473c5595ace860d8c4fafa220ff474b3fc6bfdb4293327f1a37e94d86"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
  "indexmap 2.13.0",
  "itoa 1.0.18",
  "memchr",
