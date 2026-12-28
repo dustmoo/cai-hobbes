@@ -1,3 +1,39 @@
+# Hobbes v0.14.5 — Claude Opus 5.6 and Sonnet 5.6, Gemini Helium, GPT-6.3 Astra
+
+Hobbes now supports Anthropic's Claude Opus 5.6 and Sonnet 5.6, Google's Gemini Helium and OpenAI's GPT-6.3 Astra, each with its cost shown. You can also choose how hard Claude and OpenAI's reasoning models think, and Heartbeat turns stop asking for permissions you've already given. If you are coming from v0.13, the v0.14 highlights are below.
+
+## ✨ New in v0.14.5
+
+- **GPT-6.3 Astra.** Set `gpt-6.3-astra` as the model on an OpenAI connector. Hobbes uses its full 1.05M-token context and shows what each turn costs: $8 per million input tokens, $0.40 cached and $40 output, with OpenAI's higher rate on prompts over 272K tokens. Its new video and day-long reasoning features are not used by Hobbes yet.
+- **Claude Opus 5.6 and Claude Sonnet 5.6.** Anthropic's new Opus and Sonnet, at the same prices as the 5.5 models ($4 / $20 and $2 / $10 per million tokens), with a 1M-token context. Both are in the model list and in the default slots of new Claude connectors; on an existing connector, pick them in a slot or type `claude-opus-5-6` or `claude-sonnet-5-6`. Both always think, so the thinking switch doesn't turn it off for them. Opus 5.5 stays the default: Opus 5.6 needs 30-day data retention on your Anthropic account and is refused under zero data retention.
+- **Thinking level for Claude.** A Claude connector now has a Thinking Level in Settings, from `low` to `max`, offering only the levels the chosen model accepts. "Model default" leaves it to Anthropic, as before: `medium` on Opus 5.6, Sonnet 5.6, Opus 5.5 and Haiku 5.5, `high` on the rest. At `xhigh` and `max`, Hobbes raises the output cap to at least 64,000 tokens so thinking can't crowd out the answer. For models that always think, the Extended Thinking switch now says "Always on" instead of offering an Off that did nothing.
+- **Gemini Helium.** Google's successor to Gemini 4 Hydrogen, at the same price ($1.50 / $7.50 per million tokens), with a 1M-token context and five thinking levels. It is in the default slots of new Gemini connectors and is added once to the first empty slot of existing ones.
+- **Thinking level for OpenAI models.** An OpenAI connector on a reasoning model (GPT-6, GPT-5, o-series) now has a Thinking Level in Settings, offering the levels OpenAI lists for that model: up to `max` on GPT-6 and GPT-5.6, `xhigh` on GPT-5.5 and earlier. "Model default" leaves the choice to OpenAI, as before. Before this, Hobbes had no way to ask for more or less thinking.
+
+## 🐛 Fixed in v0.14.5
+
+- **Summaries on models that always think.** Chat summaries and tool selection have a small output cap, and a model that always thinks could spend it thinking and return a cut-off result. These short requests now run at the lowest thinking level.
+- **Heartbeat turns follow your permission rules.** When Hobbes woke on its own, it stopped to ask before every outside tool it didn't recognise as a plain read, even one you had set to "always allow", and even harmless ones such as looking up a Composio app. Those calls now go through the same rules as a turn you typed: allowed if you've allowed them, asked otherwise. Starting a worker still asks every time, and destructive calls are still refused on a turn you didn't start.
+
+## ✨ New in v0.14.4
+
+- **Hobbes knows your current tab** and can pass a message into it for you, by typing or by voice.
+- **Voice runs on Gemini 4 Live**, with the voice model picked from a list.
+- **Claude Fable 5.2, GPT-6.2 and Gemini 4 Hydrogen**, with several costs corrected.
+- **Fewer permission prompts** on Heartbeat turns, and a fix for a crash after waking from sleep.
+
+The full list is in the [v0.14.4 release](https://github.com/dustmoo/cai-hobbes/releases/tag/v0.14.4).
+
+## ✨ New in v0.14
+
+- **Talk to Hobbes.** Tap the voice hotkey to talk hands-free, or hold it to push-to-talk. Hobbes answers out loud, you can interrupt it, and it hands real work to its full chat and tells you the result when it's ready.
+- **The Fleet is free.** Watch your Claude Code sessions from Settings → Fleet → Connect Claude Code.
+- **One Hobbes tab.** Heartbeat, voice and your own messages share one chat, marked with the pixel tiger.
+- **Every tab can use all your Composio profiles.** Hobbes asks before content read in one profile is sent or written into another.
+- **Gemini 4.** Carbon, Neon and Hydrogen, each with a 1M-token context.
+
+The full v0.14.0 list is in the [v0.14.0 release](https://github.com/dustmoo/cai-hobbes/releases/tag/v0.14.0).
+
 # Hobbes v0.14.4 — Hobbes knows the tab you're in, and voice moves to Gemini 4 Live
 
 Hobbes can now see which tab you're working in and pass a message into it for you, by typing or by voice. Voice now runs on Google's new Gemini 4 Live model. This version also adds the newest Claude and GPT models, corrects several costs, and asks for permission less often. If you are coming from v0.13, everything below is new.

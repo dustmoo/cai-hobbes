@@ -72,6 +72,7 @@ pub fn default_model_slots() -> Vec<String> {
         Gemini4Argon,
         Gemini4Carbon,
         Gemini4Neon,
+        GeminiHelium,
     ]
     .iter()
     .map(|m| m.canonical_slug().to_string())
@@ -92,7 +93,8 @@ fn default_empty_model_slots() -> Vec<String> {
 pub fn default_claude_model_slots() -> Vec<String> {
     let mut slots: Vec<String> = vec![
         ClaudeModel::DEFAULT_CHAT_SLUG.to_string(),
-        ClaudeModel::Sonnet5_5.canonical_slug().to_string(),
+        ClaudeModel::Opus5_6.canonical_slug().to_string(),
+        ClaudeModel::Sonnet5_6.canonical_slug().to_string(),
         ClaudeModel::Haiku5_5.canonical_slug().to_string(),
         ClaudeModel::Fable5_2.canonical_slug().to_string(),
     ];
@@ -238,6 +240,13 @@ pub struct OpenAiCompatConfig {
     #[serde(default)]
     pub thinking_enabled: bool,
 
+    /// Reasoning effort for OpenAI reasoning models (`low` … `max`). Empty
+    /// means the request names none and the model's own default applies.
+    /// Sent only when the model accepts the value, see
+    /// `openai_responses::reasoning_efforts`.
+    #[serde(default)]
+    pub reasoning_effort: String,
+
     /// Maximum context window in tokens. Auto-populated from model discovery
     /// (vLLM's max_model_len, Ollama's num_ctx). User-overridable in settings.
     /// None = no enforcement (backwards-compatible, safe for Gemini's 1M+ context).
@@ -283,6 +292,7 @@ impl Default for OpenAiCompatConfig {
             model_slots: default_empty_model_slots(),
             tools_enabled: false,
             thinking_enabled: false,
+            reasoning_effort: String::new(),
             max_context_tokens: None,
             context_tuning: ContextTuningPreset::default(),
             watch_words_enabled: false,
@@ -336,6 +346,11 @@ pub struct ClaudeConfig {
     pub max_tokens: Option<u32>, // Claude requires explicit max_tokens
     #[serde(default)]
     pub extended_thinking: bool,
+    /// Thinking level (`output_config.effort`: `low` … `max`). Empty means
+    /// the request names none and the model's own default applies. Sent only
+    /// when the model accepts the value (`ClaudeModel::effort_for`).
+    #[serde(default)]
+    pub effort: String,
     /// Anthropic prompt caching (`cache_control` markers). On by default,
     /// including for settings.json files written before the field existed.
     #[serde(default = "default_true")]
@@ -380,6 +395,7 @@ impl Default for ClaudeConfig {
             summary_model: Some(ClaudeModel::Haiku5_5.canonical_slug().to_string()),
             max_tokens: default_claude_max_tokens(),
             extended_thinking: false,
+            effort: String::new(),
             prompt_caching_enabled: true,
             cache_ttl: ClaudeCacheTtl::default(),
             cache_diagnostics: false,
@@ -475,20 +491,23 @@ mod tests {
     fn test_default_model_slots_has_gemini_slugs() {
         let slots = default_model_slots();
         assert_eq!(slots.len(), 10);
-        // First 8 should be non-empty Gemini slugs, default chat model first
+        // First 9 should be non-empty Gemini slugs, default chat model first
         assert_eq!(slots[0], "gemini-4-hydrogen");
         assert_eq!(slots[0], GeminiConfig::default().chat_model);
-        for i in 0..8 {
+        for i in 0..9 {
             assert!(slots[i].contains("gemini"), "Slot {} should be a Gemini model", i);
         }
         assert_eq!(slots[1], "gemini-3.8-flash");
-        assert_eq!(slots[5..8], ["gemini-4-argon", "gemini-4-carbon", "gemini-4-neon"]);
+        assert_eq!(
+            slots[5..9],
+            ["gemini-4-argon", "gemini-4-carbon", "gemini-4-neon", "gemini-helium"]
+        );
         // Nothing Google has shut down or deprecated is offered by default.
         for gone in ["gemini-3.7-flash", "gemini-3.5-flash", "gemini-2.5-flash"] {
             assert!(!slots.iter().any(|s| s == gone), "{gone} should not be a default slot");
         }
-        // Last 2 should be empty
-        for i in 8..10 {
+        // Last slot should be empty
+        for i in 9..10 {
             assert!(slots[i].is_empty(), "Slot {} should be empty", i);
         }
     }
@@ -526,9 +545,12 @@ mod tests {
         assert_eq!(config.model_slots.len(), 10);
         // First slots are pre-filled with current Claude models.
         assert_eq!(config.model_slots[0], "claude-opus-5-5");
-        assert!(config.model_slots[1].contains("claude"));
+        assert_eq!(
+            config.model_slots[1..5],
+            ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"]
+        );
         // Trailing slots remain empty.
-        for i in 4..10 {
+        for i in 5..10 {
             assert!(config.model_slots[i].is_empty(), "Claude slot {} should be empty", i);
         }
         // Sensible non-empty default model + required max_tokens.

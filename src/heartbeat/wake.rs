@@ -710,7 +710,7 @@ pub fn wake_actions(
                 _ if super::trust::heartbeat_scope(tool, &args)
                     == crate::todo::agent_time::ScopeVerdict::NeedsApproval =>
                 {
-                    lines.push(format!("Asked approval: {tool} (approved)"))
+                    lines.push(format!("Outside action: {tool}"))
                 }
                 _ => {}
             }
@@ -1350,7 +1350,7 @@ mod tests {
                 "Updated 'Renamed'",
                 "Set a timer: Check the build",
                 "Asked approval: gmail_send_email (declined)",
-                "Asked approval: github_create_issue (approved)",
+                "Outside action: github_create_issue",
                 "Asked to dispatch 'Hetzner'",
                 "Asked approval: slack_post",
                 "Wrote a handoff",

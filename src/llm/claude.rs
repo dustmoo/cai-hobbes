@@ -98,6 +98,20 @@ static CLEAR_AT_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 static DROP_BLOCK_REFUSED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// The least `max_tokens` a chat request gets at `xhigh` or `max` effort.
+const HIGH_EFFORT_MIN_MAX_TOKENS: u32 = 64_000;
+
+/// Run a short helper request (summary, tool selection) at `low` effort when
+/// its model takes an effort. These requests have a small `max_tokens`, and
+/// thinking counts toward it: a model that always thinks could otherwise
+/// spend the whole cap thinking and return a cut-off answer.
+fn with_low_effort(request: &mut Value) {
+    let model = ClaudeModel::from_slug(request["model"].as_str().unwrap_or_default());
+    if let Some(effort) = model.effort_for("low") {
+        request["output_config"] = json!({ "effort": effort });
+    }
+}
+
 /// Model slugs that refused `role: "system"` messages despite the support
 /// table (e.g. Claude Sonnet 5, where the sources conflict).
 fn system_role_refused() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
@@ -1042,9 +1056,18 @@ impl ClaudeConnector {
     fn effective_max_tokens(&self) -> u32 {
         let model = ClaudeModel::from_slug(&self.config.model);
         let ceiling = model.max_output_tokens();
+        // Thinking counts toward the cap even when it isn't returned. At
+        // `xhigh` and `max` it can use up a small cap and leave the answer
+        // empty or cut off, so those levels get at least 64K (the cap is a
+        // ceiling: only tokens actually written are billed).
+        let floor = match model.effort_for(&self.config.effort) {
+            Some("xhigh" | "max") => HIGH_EFFORT_MIN_MAX_TOKENS,
+            _ => 1,
+        };
         self.config
             .max_tokens
             .unwrap_or(ceiling)
+            .max(floor)
             .min(ceiling)
             .max(1)
     }
@@ -1225,7 +1248,7 @@ impl ClaudeConnector {
     ) -> (serde_json::Value, VolatileTail) {
         // Extended thinking is only sent when enabled AND the model supports it.
         // Gated here so thinking blocks in history are serialized consistently.
-        // Always-on models (Fable 5.1, Opus 5.5) think regardless of the toggle
+        // Always-on models (Fable 5.x, Opus 5.6 / 5.5, Sonnet 5.6) think regardless of the toggle
         // and reject a tool loop whose signed thinking blocks were dropped, so
         // for them the toggle cannot switch thinking off.
         let model = ClaudeModel::from_slug(&self.config.model);
@@ -1319,6 +1342,12 @@ impl ClaudeConnector {
                 request["thinking"]["block_binding"] =
                     json!({ "prefix_mismatch_behavior": "drop_block" });
             }
+        }
+
+        // Thinking level. Only a level the model accepts is sent; with none
+        // chosen the field is left out and the model's default applies.
+        if let Some(effort) = model.effort_for(&self.config.effort) {
+            request["output_config"] = json!({ "effort": effort });
         }
 
         // Tools — sent with prompt_builder-consistent prefixed names so the
@@ -1877,7 +1906,7 @@ You MUST respond with ONLY valid JSON (no prose, no markdown fences) containing 
             previous_summary, recent_messages
         );
 
-        let request_body = json!({
+        let mut request_body = json!({
             "model": summary_model,
             "max_tokens": 2048,
             "system": system_prompt,
@@ -1885,6 +1914,7 @@ You MUST respond with ONLY valid JSON (no prose, no markdown fences) containing 
                 { "role": "user", "content": user_message }
             ],
         });
+        with_low_effort(&mut request_body);
 
         let client = Client::builder()
             .timeout(std::time::Duration::from_secs(120))
@@ -1968,13 +1998,14 @@ You MUST respond with ONLY valid JSON (no prose, no markdown fences) containing 
             "LLM: Selecting tools for toolkit (Claude)"
         );
 
-        let request_body = json!({
+        let mut request_body = json!({
             "model": model,
             "max_tokens": 4096,
             "messages": [
                 { "role": "user", "content": build_selection_prompt(request) }
             ],
         });
+        with_low_effort(&mut request_body);
 
         let client = Client::builder()
             .timeout(std::time::Duration::from_secs(120))
@@ -2842,6 +2873,8 @@ mod tests {
     #[test]
     fn mid_conversation_system_support_matrix() {
         for ok in [
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
             "claude-opus-5-5",
             "claude-opus-5",
             "claude-opus-4-8",
@@ -3519,6 +3552,80 @@ mod tests {
     }
 
     #[test]
+    fn thinking_level_is_sent_only_when_the_model_accepts_it() {
+        let plain = cache_prompt("persona", None, history());
+        let req = |model: &str, effort: &str, max_tokens: u32| {
+            let c = ClaudeConnector::new(ClaudeConfig {
+                model: model.into(),
+                effort: effort.into(),
+                max_tokens: Some(max_tokens),
+                ..Default::default()
+            });
+            build(&c, &plain, opts_for(&c))
+        };
+        // Chosen level goes out as `output_config.effort`, never top-level.
+        for model in ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-fable-5-2"] {
+            for level in ["low", "medium", "high", "xhigh", "max"] {
+                let r = req(model, level, 32_000);
+                assert_eq!(r["output_config"], json!({ "effort": level }), "{model} {level}");
+                assert!(r.get("effort").is_none());
+            }
+            // "Model default": nothing sent.
+            assert!(req(model, "", 32_000).get("output_config").is_none(), "{model}");
+        }
+        // A level saved for a newer model isn't sent to one that rejects it.
+        assert!(req("claude-opus-4-6", "xhigh", 32_000).get("output_config").is_none());
+        assert_eq!(req("claude-opus-4-6", "max", 32_000)["output_config"]["effort"], "max");
+        assert!(req("claude-opus-4-5", "max", 32_000).get("output_config").is_none());
+        assert!(req("claude-haiku-4-5", "high", 32_000).get("output_config").is_none());
+        assert!(req("claude-mystery-9", "high", 32_000).get("output_config").is_none());
+
+        // `xhigh` and `max` get room to think: at least 64K, within the
+        // model's ceiling; a larger setting is kept; lower levels aren't raised.
+        assert_eq!(req("claude-opus-5-6", "xhigh", 32_000)["max_tokens"], 64_000);
+        assert_eq!(req("claude-sonnet-5-6", "max", 4_096)["max_tokens"], 64_000);
+        assert_eq!(req("claude-opus-5-6", "max", 100_000)["max_tokens"], 100_000);
+        assert_eq!(req("claude-opus-5-6", "high", 32_000)["max_tokens"], 32_000);
+        assert_eq!(req("claude-opus-5-6", "", 32_000)["max_tokens"], 32_000);
+        // Opus 4.6 has no `xhigh`, so nothing is raised for it.
+        assert_eq!(req("claude-opus-4-6", "xhigh", 32_000)["max_tokens"], 32_000);
+    }
+
+    #[test]
+    fn helper_requests_run_at_low_effort_where_the_model_takes_one() {
+        for model in ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-4-5"] {
+            let mut body = json!({ "model": model, "max_tokens": 2048 });
+            with_low_effort(&mut body);
+            assert_eq!(body["output_config"], json!({ "effort": "low" }), "{model}");
+        }
+        // Models that return an error for `effort` get none.
+        for model in ["claude-haiku-4-5", "claude-sonnet-4-5", "claude-mystery-9"] {
+            let mut body = json!({ "model": model, "max_tokens": 2048 });
+            with_low_effort(&mut body);
+            assert!(body.get("output_config").is_none(), "{model}");
+        }
+    }
+
+    #[test]
+    fn thinking_level_is_saved_with_the_connector_and_absent_in_old_settings() {
+        // A settings file written before the field existed: no level, so
+        // nothing is sent and the model's default applies.
+        let old: ClaudeConfig =
+            serde_json::from_str(r#"{"model":"claude-opus-5-6","summary_model":null}"#).unwrap();
+        assert_eq!(old.effort, "");
+        let plain = cache_prompt("persona", None, history());
+        let c = ClaudeConnector::new(old);
+        assert!(build(&c, &plain, opts_for(&c)).get("output_config").is_none());
+
+        // A chosen level survives a save and load, and reaches the request.
+        let saved = ClaudeConfig { model: "claude-sonnet-5-6".into(), effort: "high".into(), ..Default::default() };
+        let loaded: ClaudeConfig = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(loaded.effort, "high");
+        let c = ClaudeConnector::new(loaded);
+        assert_eq!(build(&c, &plain, opts_for(&c))["output_config"]["effort"], "high");
+    }
+
+    #[test]
     fn drop_block_on_every_request_for_models_that_bind_thinking() {
         let opus = cache_connector("claude-opus-5-5", true, ClaudeCacheTtl::FiveMinutes);
         let plain = cache_prompt("persona", None, history());
@@ -3543,6 +3650,25 @@ mod tests {
         }
         let fable = cache_connector("claude-fable-5-1", true, ClaudeCacheTtl::FiveMinutes);
         assert!(build(&fable, &plain, opts_for(&fable))["thinking"].get("block_binding").is_some());
+        // Opus 5.6 and Sonnet 5.6 think on every request, with the thinking
+        // toggle off too (`cache_connector` leaves it off), and run the
+        // history-editing check for every account.
+        for model in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+            let c = cache_connector(model, true, ClaudeCacheTtl::FiveMinutes);
+            assert!(!c.config.extended_thinking, "{model}");
+            for prompt in [&plain, &rewritten] {
+                let req = build(&c, prompt, opts_for(&c));
+                assert_eq!(req["model"], model);
+                assert_eq!(req["thinking"], expected, "{model}");
+                // Nothing these models reject; no effort named, so the
+                // model's default (`medium`) applies.
+                for gone in ["temperature", "top_p", "top_k", "tool_choice", "output_config", "speed"] {
+                    assert!(req.get(gone).is_none(), "{model} {gone}");
+                }
+                // The output cap is the connector's, within the model's 128K.
+                assert_eq!(req["max_tokens"], 4096, "{model}");
+            }
+        }
 
         // Refused, a model that doesn't bind its blocks, or thinking off:
         // never, rewrite or not.

@@ -57,6 +57,7 @@ mod tests {
         assert_eq!(known_context_window("gpt-5.4"), Some(1_000_000));
         assert_eq!(known_context_window("gpt-5.5"), Some(512_000));
         assert_eq!(known_context_window("gpt-6-astra"), Some(1_050_000));
+        assert_eq!(known_context_window("gpt-6.3-astra"), Some(1_050_000));
         assert_eq!(known_context_window("gpt-6.1-terra"), Some(1_050_000));
         // Bare gpt-5 / gpt-5-mini must NOT be shadowed by the 5.4/5.5 entries.
         assert_eq!(known_context_window("gpt-5"), Some(400_000));

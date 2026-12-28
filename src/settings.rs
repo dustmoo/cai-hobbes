@@ -659,6 +659,9 @@ pub struct Settings {
     /// Same, for Gemini 4 Hydrogen and Neon (`seed_gemini_4_nov_slots`).
     #[serde(default)]
     pub gemini_4_nov_slots_seeded: bool,
+    /// Gemini Helium has been offered a quick-switch slot (`seed_gemini_helium_slot`).
+    #[serde(default)]
+    pub gemini_helium_slot_seeded: bool,
     #[serde(default)]
     pub hobbes_rotate_daily: bool,
     /// The local time of day ("HH:MM") the daily rotation is due. It runs at
@@ -1456,6 +1459,7 @@ impl Default for Settings {
             // Fresh installs get it from `default_model_slots`.
             gemini_4_carbon_slot_seeded: true,
             gemini_4_nov_slots_seeded: true,
+            gemini_helium_slot_seeded: true,
             hobbes_rotate_daily: false,
             hobbes_rotate_at: default_hobbes_rotate_at(),
             voice: VoiceSettings::default(),
@@ -1979,6 +1983,16 @@ impl Settings {
         self.gemini_4_nov_slots_seeded = true;
         use crate::llm::gemini::GeminiModel::{Gemini4Hydrogen, Gemini4Neon};
         self.offer_gemini_slots(&[Gemini4Hydrogen, Gemini4Neon]);
+        true
+    }
+
+    /// The same one-time offer for Gemini Helium (2026-12-18).
+    pub fn seed_gemini_helium_slot(&mut self) -> bool {
+        if self.gemini_helium_slot_seeded {
+            return false;
+        }
+        self.gemini_helium_slot_seeded = true;
+        self.offer_gemini_slots(&[crate::llm::gemini::GeminiModel::GeminiHelium]);
         true
     }
 
@@ -2733,7 +2747,8 @@ impl SettingsManager {
             let migrated_llm = settings.migrate_legacy_llm_config();
             let migrated_calendar = settings.migrate_legacy_calendar_profile();
             // After the connector migration, so every Gemini connector exists.
-            let seeded_carbon = settings.seed_gemini_4_carbon_slot() | settings.seed_gemini_4_nov_slots();
+            let seeded_carbon = settings.seed_gemini_4_carbon_slot() | settings.seed_gemini_4_nov_slots()
+                | settings.seed_gemini_helium_slot();
             let dropped_flow_rules = settings.drop_legacy_flow_trust_rules();
             if (migrated_llm || migrated_calendar || seeded_carbon || dropped_flow_rules) && self.save(&settings).is_err() {
                 tracing::error!("Failed to persist migrated settings.");
@@ -4012,6 +4027,18 @@ mod tests {
     }
 
     #[test]
+    fn gemini_helium_is_offered_a_slot_once() {
+        let mut settings = Settings { gemini_helium_slot_seeded: false, ..Settings::default() };
+        settings.gemini_config.model_slots = vec!["a".into(), String::new()];
+        assert!(settings.seed_gemini_helium_slot());
+        assert_eq!(settings.gemini_config.model_slots, ["a", "gemini-helium"]);
+        settings.gemini_config.model_slots[1].clear();
+        assert!(!settings.seed_gemini_helium_slot());
+        assert_eq!(settings.gemini_config.model_slots[1], "");
+        assert!(Settings::default().gemini_helium_slot_seeded);
+    }
+
+    #[test]
     fn migrate_is_idempotent() {
         let mut s = Settings::default();
         assert!(s.migrate_legacy_llm_config());
@@ -4306,7 +4333,8 @@ mod allowed_model_tests {
             ("Claude", "claude-fable-5-2"),
             ("Claude", "claude-haiku-5-5"),
             ("Claude", "claude-opus-5-5"),
-            ("Claude", "claude-sonnet-5-5"),
+            ("Claude", "claude-opus-5-6"),
+            ("Claude", "claude-sonnet-5-6"),
             ("Local", "qwen-3.6"),
         ]
         .iter()
@@ -4322,7 +4350,7 @@ mod allowed_model_tests {
         assert_eq!(s.allowed_models(), s.allowed_models());
         assert_eq!(
             allowed_models_listing(&s.allowed_models()),
-            "Claude: claude-fable-5-2, claude-haiku-5-5, claude-opus-5-5, claude-sonnet-5-5; \
+            "Claude: claude-fable-5-2, claude-haiku-5-5, claude-opus-5-5, claude-opus-5-6, claude-sonnet-5-6; \
              Local: qwen-3.6"
         );
     }

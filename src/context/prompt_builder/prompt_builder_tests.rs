@@ -3467,6 +3467,9 @@ fn relay_tools_are_offered_only_on_a_link() {
 /// tool definitions.
 #[test]
 fn tab_tools_are_offered_only_in_the_hobbes_session_and_the_setting_stays_out_of_the_prefix() {
+    // Compares system prefixes across builds: hold the skill mirror still,
+    // or a test that writes it mid-run changes one build and not the other.
+    let _mirror = SKILL_MIRROR_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let tab_names = |r: &super::system_context::SystemContextResult| -> Vec<String> {
         r.tools.iter().map(|t| t.name.clone()).filter(|n| crate::hobbes_tabs::is_tab_tool(n)).collect()
     };
@@ -3513,6 +3516,9 @@ fn tab_tools_are_offered_only_in_the_hobbes_session_and_the_setting_stays_out_of
 /// only, never in the cached prefix; absent without a line.
 #[test]
 fn the_current_tab_line_is_live_and_hobbes_only() {
+    // Compares system prefixes across builds: hold the skill mirror still,
+    // or a test that writes it mid-run changes one build and not the other.
+    let _mirror = SKILL_MIRROR_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let session = create_test_session();
     let settings = Settings::default();
     let line = Some("[Harness information] The user is working in their tab “t”".to_string());

@@ -9,7 +9,7 @@
 //! drifts as OpenAI revises pricing — re-verify against the official page and
 //! bump the date when you touch it (see SYSTEM_PATTERNS P-013).
 //! Last verified: 2026-11-25 against developers.openai.com/api/docs/pricing
-//! and /deprecations. Added gpt-6.2 (`astra`/`sol`), gpt-5.2, gpt-5.2-pro,
+//! and /deprecations; gpt-6.3-astra added 2026-12-11 from the same page. Added gpt-6.2 (`astra`/`sol`), gpt-5.2, gpt-5.2-pro,
 //! gpt-5.1 and o3-pro; gpt-5.4 and gpt-5.4-pro now carry the long-context
 //! surcharge; dropped the rows shut down on 2026-10-23 (o1, o1-pro, o1-mini,
 //! o3-mini, o4-mini, gpt-4.1-nano). The gpt-5 family, o3 and o3-pro shut
@@ -55,6 +55,9 @@ const fn lc(input: f64, cached: f64, output: f64) -> OpenAiPrice {
 /// and `gpt-5-mini` are matched before the bare `gpt-5` entry. Matching is by
 /// `starts_with`, which also covers dated snapshots (`gpt-5-2026-…`).
 const PRICES: &[(&str, OpenAiPrice)] = &[
+    // ── gpt-6.3 family ────────────────────────────────────────────────
+    // Released 2026-12-11 at gpt-6.2-astra's rates ($16/$0.80/$60 over 272K).
+    ("gpt-6.3-astra", lc(8.0, 0.40, 40.0)),
     // ── gpt-6.2 family ────────────────────────────────────────────────
     ("gpt-6.2-astra", lc(8.0, 0.40, 40.0)),
     ("gpt-6.2-sol", lc(2.0, 0.10, 10.0)),
@@ -317,7 +320,13 @@ mod tests {
         assert_ne!(rate("gpt-6.1-sol"), rate("gpt-6-sol"));
         assert_eq!(price_for_model("gpt-6.1-terra-2026-10-26"), price_for_model("gpt-6.1-terra"));
         assert_eq!(price_for_model("gpt-6-astra-law"), price_for_model("gpt-6-astra"));
-        // gpt-6.2 (verified 2026-11-25) has its own rows; 6.3 has none yet.
+        // gpt-6.2 (verified 2026-11-25) has its own rows; of 6.3 only astra exists.
+        assert_eq!(rate("gpt-6.3-astra"), lc(8.0, 0.40, 40.0));
+        assert_eq!(price_for_model("gpt-6.3-astra-2026-12-11"), price_for_model("gpt-6.3-astra"));
+        // 300K uncached input + 10K output bills at the long-context rate:
+        // 0.3 * $16 + 0.01 * $60 = $5.40.
+        let c = estimate_cost("gpt-6.3-astra", 300_000, 0, 10_000).unwrap();
+        assert!((c - 5.40).abs() < 1e-9, "got {c}");
         assert_eq!(rate("gpt-6.2-astra"), lc(8.0, 0.40, 40.0));
         assert_eq!(rate("gpt-6.2-sol"), lc(2.0, 0.10, 10.0));
         assert_ne!(rate("gpt-6.2-astra"), rate("gpt-6-astra"));
