@@ -42,8 +42,8 @@ ignore = [
     # ---- No upstream fix available yet ----
     # Policy: an ignore is allowed ONLY when no upstream fix exists (or the
     # vulnerable code is provably not compiled), with the reason recorded
-    # here. This file is the single ignore list: CI and the weekly audit
-    # both run a plain `cargo audit`.
+    # here. This file is the single ignore list: the weekly audit workflow
+    # and manual runs use a plain `cargo audit`.
 
     # quick-xml 0.39, pulled ONLY by wayland-scanner (Linux build-time
     # codegen of trusted wayland protocol XML; not attacker-reachable). Its
@@ -56,5 +56,38 @@ ignore = [
     # but dioxus-desktop 0.6 pins ^0.8; the exploit needs an attacker-
     # controlled BROWSER env var on the user's own machine. Drop on the
     # Dioxus 0.7 upgrade.
-    "RUSTSEC-2026-0257"
+    "RUSTSEC-2026-0257",
+
+    # ---- Warnings with no fix reachable from our manifests ----
+    # Informational advisories left after `cargo update`. They do not fail
+    # `cargo audit`; they are listed so that a new warning stands out.
+
+    # chrono / chrono-tz (unmaintained). No patched release exists. Hobbes
+    # uses both directly, and so do `rrule` and `icalendar`, so leaving them
+    # means a planner and calendar migration (to `jiff` or `time`), not a bump.
+    "RUSTSEC-2026-0543",
+    "RUSTSEC-2026-0555",
+
+    # zbus_names / zvariant / zvariant_derive (unmaintained: merged into
+    # zbus 6). Linux D-Bus stack, pulled by keyring, ashpd and rfd, which
+    # still depend on zbus 3, 4 and 5. Drop when those move to zbus 6.
+    "RUSTSEC-2026-0371",
+    "RUSTSEC-2026-0370",
+    "RUSTSEC-2026-0372",
+
+    # memmap2 0.5.10 (unsound range offsets; fixed in 0.9.11). Linux only, via
+    # dioxus-sdk -> copypasta -> smithay-clipboard -> smithay-client-toolkit
+    # 0.16, which pins ^0.5. Drop on the Dioxus 0.7 upgrade.
+    "RUSTSEC-2026-0186",
+
+    # rand 0.7.3 (unsound with a custom logger that calls rand::rng()). Pinned
+    # by phf_generator 0.8 under wry 0.45's HTML parser (kuchikiki/selectors).
+    # It is reached only through a proc macro and a build script, so it runs
+    # at compile time and is not in the app. Drop on the Dioxus 0.7 upgrade.
+    "RUSTSEC-2026-0097",
+
+    # tao 0.30 (null dereference when no X11 display can be opened; fixed in
+    # 0.37.2). Linux/BSD only, a crash rather than attacker-reachable, and
+    # pinned by dioxus-desktop 0.6. Drop on the Dioxus 0.7 upgrade.
+    "RUSTSEC-2026-0717"
 ]
